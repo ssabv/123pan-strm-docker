@@ -314,8 +314,8 @@ body {
 }
 
 .mode-badge.safe {
-  background: rgba(52, 199, 89, 0.15);
-  color: var(--accent-green);
+  background: rgba(30, 126, 52, 0.15);
+  color: #1e7e34;
 }
 
 .mode-badge.fast {
@@ -457,6 +457,9 @@ body {
   border-color: var(--accent-blue);
   box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.12);
 }
+.pwd-wrap{position:relative}
+.pwd-wrap .vp-input{padding-right:44px}
+.pwd-toggle{position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:0;color:var(--text-tertiary,#888);cursor:pointer;padding:6px;display:flex;align-items:center}
 
 .vp-textarea {
   min-height: 160px;
@@ -581,22 +584,22 @@ body {
 }
 
 .vp-btn.primary {
-  background: var(--accent-blue);
+  background: #0066cc;
   color: white;
 }
 
 .vp-btn.primary:hover {
-  background: #0077ed;
+  background: #0066cc;
 }
 
 .vp-btn.success {
-  background: var(--accent-green);
+  background: #1e7e34;
   color: white;
   width: 100%;
 }
 
 .vp-btn.success:hover {
-  background: #2db84e;
+  background: #1e7e34;
 }
 
 .vp-btn.secondary {
@@ -610,12 +613,12 @@ body {
 }
 
 .vp-btn.danger {
-  background: var(--accent-red);
+  background: #dc2626;
   color: white;
 }
 
 .vp-btn.warning {
-  background: var(--accent-orange);
+  background: #c2410c;
   color: white;
 }
 
@@ -686,8 +689,8 @@ body {
 .cat-movie { background: #af52de; }
 .cat-tv { background: #007aff; }
 .cat-anime { background: #ff2d55; }
-.cat-doc { background: #34c759; }
-.cat-show { background: #ff9500; }
+.cat-doc { background: #1e7e34; }
+.cat-show { background: #c2410c; }
 .cat-other { background: #8e8e93; }
 
 .lib-meta {
@@ -1186,12 +1189,12 @@ body {
 }
 
 .vp-btn.purple {
-  background: linear-gradient(135deg, var(--accent-purple), var(--accent-blue));
+  background: linear-gradient(135deg, #7c3aed, #0066cc);
   color: white;
 }
 
 .vp-btn.purple:hover {
-  background: linear-gradient(135deg, #bf5af2, #0077ed);
+  background: linear-gradient(135deg, #7c3aed, #0066cc);
 }
 
 .pan-modal {
@@ -1578,6 +1581,82 @@ body {
     padding: 7px 10px;
   }
 }
+/* ===== HIG 复核：无障碍与系统偏好回退 ===== */
+svg { flex-shrink: 0; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+.vp-toggle input:focus-visible + .vp-toggle-slider { box-shadow: 0 0 0 3px rgba(0,113,227,.25); }
+.vp-check input:focus-visible + .vp-check-box { box-shadow: 0 0 0 3px rgba(0,113,227,.25); }
+button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-group-btn:focus-visible {
+  outline: 2px solid var(--accent-blue); outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass-card, .top-nav, .vp-dropdown-menu, .theme-toggle, .vp-toast {
+    background: var(--bg-secondary); backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+}
+
+.wrap { margin-left: 192px; }
+.spa-tabs {
+  position: fixed; z-index: 60; left: 0; top: 0; bottom: 0; width: 192px;
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+  padding: 28px 14px; border-right: 1px solid var(--glass-border);
+  background: var(--glass-bg); box-shadow: var(--glass-shadow);
+  backdrop-filter: blur(40px) saturate(180%); -webkit-backdrop-filter: blur(40px) saturate(180%);
+}
+.spa-tabs a { display: inline-flex; align-items: center; justify-content: flex-start; min-height: 44px;
+  padding: 0 14px; border-radius: 12px; color: var(--text-secondary); text-decoration: none;
+  font-size: 14px; white-space: nowrap; }
+@media (max-width: 900px) {
+  body { padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
+  .wrap { margin-left: 0; }
+  .spa-tabs {
+    left: 50%; right: auto; top: auto; bottom: calc(10px + env(safe-area-inset-bottom));
+    transform: translateX(-50%); flex-direction: row; align-items: center;
+    width: calc(100vw - 20px); max-width: 560px; padding: 6px;
+    border: 1px solid var(--glass-border); border-radius: 18px;
+  }
+  .spa-tabs a { flex: 1; min-width: 0; justify-content: center; padding: 0 2px; font-size: 12px; }
+}
+.spa-tabs a[aria-current="page"] { background: var(--accent-blue); color: #fff; }
+.spa-view { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.spa-view.active { display: grid; }
+.spa-view > .glass-card { min-width: 0; }
+.spa-view > .spa-wide { grid-column: 1 / -1; }
+.spa-intro { padding: 22px; }
+.spa-intro h2 { font-size: 21px; margin-bottom: 6px; }
+.spa-intro p { color: var(--text-secondary); font-size: 13px; }
+.spa-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.spa-links a { color: var(--accent-blue); text-decoration: none; font-size: 13px; }
+.spa-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.spa-form-grid .form-group { margin: 0; min-width: 0; }
+.spa-form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.spa-table-wrap { width: 100%; overflow-x: auto; }
+.spa-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.spa-table th, .spa-table td { padding: 10px 8px; border-bottom: 1px solid var(--divider); text-align: left; vertical-align: middle; }
+.spa-table th { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
+.spa-table td { overflow-wrap: anywhere; }
+.spa-table .vp-btn { margin: 2px; }
+.spa-stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+.spa-stat { flex: 1; min-width: 110px; padding: 14px; }
+.spa-stat b { display: block; font-size: 20px; }
+.spa-stat span { color: var(--text-secondary); font-size: 12px; }
+.spa-message { min-height: 20px; color: var(--text-secondary); font-size: 13px; }
+.spa-codes { display: none; margin-top: 12px; padding: 12px; border: 1px dashed var(--input-border); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.spa-folder-list { max-height: 55vh; overflow-y: auto; }
+.spa-folder-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--divider); }
+.spa-folder-name { flex: 1; min-width: 0; text-align: left; overflow-wrap: anywhere; }
+#spaArchiveHistory { margin-top: 14px; }
+.spa-warn { background: rgba(255,149,0,.09); border: 1px solid rgba(255,149,0,.22); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 16px; font-size: 12px; color: var(--text-secondary); line-height: 1.65; }
+@media (max-width: 700px) {
+  .spa-view { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .spa-view > .spa-wide { grid-column: auto; }
+  .spa-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .spa-table { min-width: 680px; }
+}
 </style>
 </head>
 <body>
@@ -1603,14 +1682,14 @@ body {
       </div>
     </div>
     <div class="nav-actions">
-      <a class="archive-link" href="/archive" title="定时归档">
+      <a class="archive-link" href="#/archive" title="定时归档" aria-label="打开定时归档">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="9"/>
           <polyline points="12 7 12 12 15 14"/>
         </svg>
         <span>定时归档</span>
       </a>
-      <button class="theme-toggle" id="themeToggle" title="切换主题">
+      <button class="theme-toggle" id="themeToggle" title="切换主题" aria-label="切换浅色 / 深色主题">
         <svg class="sun-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="5"/>
           <line x1="12" y1="1" x2="12" y2="3"/>
@@ -1626,6 +1705,87 @@ body {
     </div>
   </nav>
 
+  <nav class="spa-tabs" aria-label="主导航">
+    <a href="#/overview" data-spa-link="overview" aria-label="概览">概览</a>
+    <a href="#/library" data-spa-link="library" aria-label="媒体库">媒体库</a>
+    <a href="#/archive" data-spa-link="archive" aria-label="定时归档">归档</a>
+    <a href="#/invites" data-spa-link="invites" aria-label="邀请码管理">邀请码</a>
+    <a href="#/proxy" data-spa-link="proxy" aria-label="反代设置">反代设置</a>
+  </nav>
+
+  <main id="spaViews" aria-live="polite">
+    <section class="spa-view active" id="spa-overview" data-spa-view="overview" aria-label="概览">
+      <div class="spa-intro glass-card spa-wide">
+        <h2>123 秒传 STRM 管理</h2>
+        <p>管理账号配置、媒体库、定时归档、邀请码和 Emby 反代设置。用左侧菜单（手机底部栏）切换功能。</p>
+        <div class="spa-links">
+          <a href="#/library">管理媒体库</a><a href="#/archive">定时归档</a>
+          <a href="#/invites">管理邀请码</a><a href="#/proxy">Emby 反代设置</a>
+        </div>
+      </div>
+    </section>
+    <section class="spa-view" id="spa-library" data-spa-view="library" aria-label="媒体库" hidden></section>
+    <section class="spa-view" id="spa-archive" data-spa-view="archive" aria-label="定时归档" hidden>
+      <div class="glass-card spa-wide">
+        <div class="spa-warn"><b>使用须知：</b>本功能依赖 123 云盘接口，不保证永久有效，接口随时可能调整或封闭，请勿用于存放重要数据。秒传基于服务器留存副本：删除孤本文件（无人再存）后，123 会清除服务器数据，秒传立即失效且不可恢复——请务必确认文件在其他用户处有备份。</div>
+        <div class="card-header"><div class="card-icon blue" aria-hidden="true">＋</div><h2 class="card-title" id="spaArchiveFormTitle">新建归档任务</h2></div>
+        <div class="spa-form-grid">
+          <div class="form-group"><label class="form-label" for="spaArchiveName">任务名称</label><input class="vp-input" id="spaArchiveName" maxlength="128" aria-label="归档任务名称"></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveFolderID">云盘文件夹 ID</label><div style="display:flex;gap:8px"><input class="vp-input" id="spaArchiveFolderID" type="number" min="1" aria-label="云盘文件夹 ID"><button class="vp-btn secondary sm" type="button" onclick="spaOpenArchiveFolderPicker()" aria-label="浏览并选择云盘文件夹">浏览</button></div></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveFolderName">文件夹名称</label><input class="vp-input" id="spaArchiveFolderName" aria-label="归档文件夹名称"></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveCategory">分类</label><select class="vp-select" id="spaArchiveCategory" aria-label="归档分类"><option value="">无</option><option>定时归档</option><option>电影</option><option>剧集</option><option>动漫</option><option>纪录片</option><option>综艺</option></select></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveCron">Cron（分 时 日 月 周）</label><input class="vp-input" id="spaArchiveCron" value="0 3 * * *" aria-label="Cron 表达式"></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveOutput">STRM 输出目录（留空使用全局配置）</label><input class="vp-input" id="spaArchiveOutput" aria-label="归档输出目录"></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveBase">服务地址（可选）</label><input class="vp-input" id="spaArchiveBase" aria-label="归档服务地址"></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveDeleteMode">删除策略</label><select class="vp-select" id="spaArchiveDeleteMode" aria-label="归档删除策略"><option value="trash">移入回收站</option><option value="permanent">彻底删除</option></select></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveDeleteStrategy">删除范围</label><select class="vp-select" id="spaArchiveDeleteStrategy" aria-label="归档删除范围"><option value="file">仅删除已成功处理的文件</option><option value="folder">删除整个目录</option></select></div>
+          <label class="form-label"><input id="spaArchiveSubtitles" type="checkbox" checked aria-label="包含字幕"> 下载字幕</label>
+          <label class="form-label"><input id="spaArchiveDelete" type="checkbox" aria-label="生成后删除云盘文件"> 生成后删除云盘文件</label>
+          <label class="form-label"><input id="spaArchiveEnabled" type="checkbox" checked aria-label="启用定时任务"> 启用定时</label>
+        </div>
+        <div class="spa-form-actions">
+          <button class="vp-btn secondary" type="button" onclick="spaResetArchive()">清空</button>
+          <button class="vp-btn primary" type="button" onclick="spaSaveArchive()">保存任务</button>
+          <button class="vp-btn secondary" type="button" onclick="spaLoadArchiveJobs()">刷新列表</button>
+        </div>
+        <p class="spa-message" id="spaArchiveMessage" role="status" aria-live="polite"></p>
+      </div>
+      <div class="glass-card spa-wide">
+        <div class="card-header"><div class="card-icon purple" aria-hidden="true">◷</div><h2 class="card-title">归档任务</h2></div>
+        <div class="spa-table-wrap"><table class="spa-table"><thead><tr><th>名称</th><th>文件夹</th><th>分类</th><th>Cron</th><th>状态</th><th>操作</th></tr></thead><tbody id="spaArchiveRows"></tbody></table></div>
+        <div id="spaArchiveHistory" class="hidden"><h3>运行历史</h3><div id="spaArchiveHistoryRows"></div></div>
+      </div>
+    </section>
+    <section class="spa-view" id="spa-invites" data-spa-view="invites" aria-label="邀请码管理" hidden>
+      <div class="spa-stats spa-wide" id="spaInviteStats" aria-live="polite"></div>
+      <div class="glass-card spa-wide">
+        <div class="card-header"><div class="card-icon blue" aria-hidden="true">＋</div><h2 class="card-title">生成邀请码</h2></div>
+        <div class="spa-form-grid">
+          <div class="form-group"><label class="form-label" for="spaInviteCount">数量</label><input class="vp-input" id="spaInviteCount" type="number" min="1" max="100" value="1" aria-label="邀请码数量"></div>
+          <div class="form-group"><label class="form-label" for="spaInviteDays">有效期</label><select class="vp-select" id="spaInviteDays" aria-label="邀请码有效期"><option value="0">永久</option><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option><option value="365">365 天</option></select></div>
+          <div class="form-group spa-wide"><label class="form-label" for="spaInviteNote">备注</label><input class="vp-input" id="spaInviteNote" maxlength="64" aria-label="邀请码备注" placeholder="可选"></div>
+        </div>
+        <div class="spa-form-actions"><button class="vp-btn primary" type="button" onclick="spaCreateInvites()">生成邀请码</button><button class="vp-btn secondary" type="button" onclick="spaLoadInvites()">刷新</button></div>
+        <div id="spaInviteCodes" class="spa-codes" role="status" aria-live="polite"></div>
+        <p class="spa-message" id="spaInviteMessage" role="status" aria-live="polite"></p>
+      </div>
+      <div class="glass-card spa-wide">
+        <div class="card-header"><div class="card-icon purple" aria-hidden="true">☷</div><h2 class="card-title">邀请码列表</h2></div>
+        <div class="spa-form-actions"><input class="vp-input" id="spaInviteSearch" aria-label="搜索邀请码、备注或用户" placeholder="搜索备注 / 用户 / 尾号"><select class="vp-select" id="spaInviteFilter" aria-label="按邀请码状态筛选"><option value="">全部状态</option><option value="unused">未使用</option><option value="claimed">已开户</option><option value="registering">注册中</option><option value="expired">已到期</option><option value="revoked">已撤销</option></select></div>
+        <div class="spa-table-wrap"><table class="spa-table"><thead><tr><th>尾号</th><th>状态</th><th>备注</th><th>Emby 用户</th><th>网盘账号</th><th>到期</th><th>播放</th><th>操作</th></tr></thead><tbody id="spaInviteRows"></tbody></table></div>
+      </div>
+    </section>
+    <section class="spa-view" id="spa-proxy" data-spa-view="proxy" aria-label="反代设置" hidden></section>
+    <div class="modal-overlay" id="spaArchiveFolderDlg" role="dialog" aria-modal="true" aria-labelledby="spaArchiveFolderTitle">
+      <div class="vp-modal">
+        <div class="modal-header"><h2 class="modal-title" id="spaArchiveFolderTitle">选择云盘文件夹</h2></div>
+        <div class="spa-form-actions"><button class="vp-btn secondary sm" type="button" onclick="spaArchiveFolderUp()">上一级</button><button class="vp-btn secondary sm" type="button" onclick="spaLoadArchiveFolders()">刷新</button><span id="spaArchiveFolderPath" class="spa-message" aria-live="polite">根目录</span></div>
+        <div class="pan-tree spa-folder-list" id="spaArchiveFolderTree" role="list" aria-label="云盘文件夹列表"><div class="pan-loading">正在加载网盘目录…</div></div>
+        <div class="modal-actions"><button class="vp-btn secondary sm" type="button" onclick="closeSpaArchiveFolderPicker()">关闭</button></div>
+      </div>
+    </div>
+  </main>
+
   <div class="mode-card" id="modebar">
     <div class="mode-indicator safe" id="modeIndicator">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1640,12 +1800,12 @@ body {
       <div class="mode-desc" id="modeDesc">文件保存 24 小时后自动清理，适合反复播放</div>
     </div>
     <label class="vp-toggle">
-      <input id="fastMode" type="checkbox">
+      <input id="fastMode" type="checkbox" aria-label="缓存 / 极速模式切换">
       <span class="vp-toggle-slider"></span>
     </label>
   </div>
 
-  <div class="content-grid">
+  <div class="content-grid" id="legacyContent" hidden>
     <div class="left-column">
       <div class="glass-card">
         <div class="card-header">
@@ -1660,14 +1820,14 @@ body {
         </div>
         
         <div class="form-group">
-          <label class="form-label">库名称</label>
+          <label class="form-label" for="libName">库名称</label>
           <input type="text" class="vp-input" id="libName" placeholder="例如：全职猎人 2011">
         </div>
         
         <div class="form-group">
           <label class="form-label">分类</label>
           <div class="vp-dropdown" id="ddLibCat">
-            <button type="button" class="vp-dropdown-btn" onclick="ddToggle('ddLibCat')">
+            <button type="button" class="vp-dropdown-btn" aria-label="选择分类" onclick="ddToggle('ddLibCat')">
               <span class="vp-dropdown-label">未分类</span>
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
             </button>
@@ -1684,7 +1844,7 @@ body {
         </div>
         
         <div class="form-group">
-          <label class="form-label">JSON 内容（可拖拽 .json 文件到文本框）</label>
+          <label class="form-label" for="content">JSON 内容（可拖拽 .json 文件到文本框）</label>
           <textarea class="vp-textarea" id="content" placeholder='粘贴 {"files":[{"etag":"...","size":"...","path":"xxx.mkv"}]'></textarea>
         </div>
         
@@ -1730,27 +1890,30 @@ body {
         </div>
         
         <div class="form-group">
-          <label class="form-label">123 账号</label>
+          <label class="form-label" for="panUser">123 账号</label>
           <input type="text" class="vp-input" id="panUser" placeholder="输入手机号">
         </div>
         
         <div class="form-group">
-          <label class="form-label">123 密码</label>
-          <input type="password" class="vp-input" id="panPass" placeholder="输入密码">
+          <label class="form-label" for="panPass">123 密码</label>
+          <div class="pwd-wrap">
+            <input type="password" class="vp-input" id="panPass" placeholder="输入密码" autocomplete="new-password">
+            <button type="button" class="pwd-toggle" id="panPassToggle" aria-label="显示密码"></button>
+          </div>
         </div>
         
         <div class="form-group">
-          <label class="form-label">STRM 输出目录</label>
+          <label class="form-label" for="outDir">STRM 输出目录</label>
           <input type="text" class="vp-input" id="outDir" placeholder="/strm">
         </div>
         
         <div class="form-group">
-          <label class="form-label">服务地址</label>
+          <label class="form-label" for="srvBase">服务地址</label>
           <input type="text" class="vp-input" id="srvBase" placeholder="192.168.x.x:8000">
         </div>
         
         <div class="form-group">
-          <label class="form-label">缓存目录（可选）</label>
+          <label class="form-label" for="cacheFolderName">缓存目录（可选）</label>
           <div style="display:flex;gap:8px">
             <input type="text" class="vp-input" id="cacheFolderName" placeholder="未指定：播放时自动创建并 24h 清理" readonly style="flex:1;background:rgba(128,128,128,.06)">
             <button class="vp-btn secondary sm" onclick="openCacheFolderPicker()" title="在网盘中选择一个文件夹作为缓存目录">选择</button>
@@ -1764,6 +1927,70 @@ body {
             <polyline points="20 6 9 17 4 12"/>
           </svg>
           保存基础设置
+        </button>
+      </div>
+
+      <div class="glass-card">
+        <div class="card-header">
+          <div class="card-icon blue">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            </svg>
+          </div>
+          <h2 class="card-title">Emby 反代设置</h2>
+        </div>
+        <p id="proxyStatus" style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">加载中...</p>
+
+        <div class="form-group" style="display:flex;align-items:center;justify-content:space-between">
+          <label class="form-label" for="proxyEnable" style="margin:0">启用反代</label>
+          <label class="vp-toggle"><input id="proxyEnable" type="checkbox" aria-label="启用反代"><span class="vp-toggle-slider"></span></label>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="proxyPort">反代端口（客户端连这个）</label>
+          <input type="number" class="vp-input" id="proxyPort" min="1" max="65535" placeholder="8097">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="embyAddr">Emby 地址</label>
+          <input type="text" class="vp-input" id="embyAddr" placeholder="http://127.0.0.1:8096">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="embyApiKey">Emby API Key</label>
+          <input type="password" class="vp-input" id="embyApiKey" placeholder="输入 API Key" autocomplete="new-password">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="proxyPublicBase">反代公网地址（可选）</label>
+          <input type="text" class="vp-input" id="proxyPublicBase" placeholder="留空按访问地址自动推断，如 https://emby.example.com">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="strmPathMap">STRM 路径映射</label>
+          <input type="text" class="vp-input" id="strmPathMap" placeholder="/media/strm:/strm（Emby路径:本机路径，多组逗号分隔）">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="proxyBlockUa">屏蔽客户端 UA 关键字</label>
+          <input type="text" class="vp-input" id="proxyBlockUa" placeholder="逗号分隔，如 Infuse,SenPlayer；留空不屏蔽">
+        </div>
+        <div class="form-group" style="display:flex;align-items:center;justify-content:space-between">
+          <label class="form-label" for="proxyFallback" style="margin:0">未绑定用户回退项目账号</label>
+          <label class="vp-toggle"><input id="proxyFallback" type="checkbox" aria-label="未绑定用户回退项目账号"><span class="vp-toggle-slider"></span></label>
+        </div>
+        <div class="form-group" style="display:flex;align-items:center;justify-content:space-between">
+          <label class="form-label" for="proxyPrefetch" style="margin:0">预提取下一集直链</label>
+          <label class="vp-toggle"><input id="proxyPrefetch" type="checkbox" aria-label="预提取下一集直链"><span class="vp-toggle-slider"></span></label>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="proxyPrefetchTtl">预提取缓存有效期（小时）</label>
+          <input type="number" class="vp-input" id="proxyPrefetchTtl" min="1" max="720" placeholder="2">
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="proxyLinkTtl">播放链接有效期（小时）</label>
+          <input type="number" class="vp-input" id="proxyLinkTtl" min="1" max="8760" placeholder="12">
+        </div>
+        <p style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">保存后立即生效（启停、换端口、换 Emby 地址都不用重启）；界面保存的设置优先于同名环境变量。</p>
+        <button class="vp-btn success" onclick="saveProxyCfg()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+          保存反代设置
         </button>
       </div>
     </div>
@@ -1873,7 +2100,7 @@ body {
       </div>
       <h3 class="modal-title">重命名秒传库</h3>
     </div>
-    <input type="text" class="vp-input" id="renameInput" placeholder="输入新名称">
+    <input type="text" class="vp-input" id="renameInput" placeholder="输入新名称" aria-label="新库名称">
     <div class="modal-actions">
       <button class="vp-btn secondary sm" onclick="closeRename()">取消</button>
       <button class="vp-btn primary sm" onclick="doRename()">确定</button>
@@ -1899,7 +2126,7 @@ body {
     <div class="form-group">
       <label class="form-label">目标分类</label>
       <div class="vp-dropdown" id="ddMergeCat">
-        <button type="button" class="vp-dropdown-btn" onclick="ddToggle('ddMergeCat')">
+        <button type="button" class="vp-dropdown-btn" aria-label="选择分类" onclick="ddToggle('ddMergeCat')">
           <span class="vp-dropdown-label">未分类</span>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
         </button>
@@ -2212,7 +2439,7 @@ async function pollTask(taskId, onUpdate) {
 }
 
 function initTheme() {
-  const savedTheme = localStorage.getItem('vp-theme') || 'light';
+  const savedTheme = localStorage.getItem('vp-theme') || (window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
   document.documentElement.setAttribute('data-theme', savedTheme);
   updateThemeIcon(savedTheme);
 }
@@ -2229,10 +2456,6 @@ function updateThemeIcon(theme) {
   const btn = document.getElementById('themeToggle');
   if (theme === 'dark') {
     btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-    </svg>`;
-  } else {
-    btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle cx="12" cy="12" r="5"/>
       <line x1="12" y1="1" x2="12" y2="3"/>
       <line x1="12" y1="21" x2="12" y2="23"/>
@@ -2243,11 +2466,30 @@ function updateThemeIcon(theme) {
       <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
       <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
     </svg>`;
+  } else {
+    btn.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+    </svg>`;
   }
 }
 
 document.getElementById('themeToggle').addEventListener('click', toggleTheme);
 initTheme();
+
+(function(){
+  var eyeSVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var eyeOffSVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 5.1A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.6 17.6 0 0 1-3.2 3.9M6.6 6.6A17.6 17.6 0 0 0 2 12s3.5 7 10 7a10.9 10.9 0 0 0 5.4-1.4"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></svg>';
+  var pw = document.getElementById('panPass');
+  var tg = document.getElementById('panPassToggle');
+  if (pw && tg) {
+    tg.innerHTML = eyeSVG;
+    tg.addEventListener('click', function(){
+      var show = pw.type === 'password';
+      pw.type = show ? 'text' : 'password';
+      tg.innerHTML = show ? eyeOffSVG : eyeSVG;
+    });
+  }
+})();
 
 function log(s) {
   var el = document.getElementById('log');
@@ -2257,6 +2499,7 @@ function log(s) {
 
 async function api(u, opt) {
   var r = await fetch(API + u, opt);
+  if (r.status === 401) { alert('需要管理员登录，页面将刷新后输入管理员密码'); location.reload(); throw new Error('未登录'); }
   var j = await r.json();
   if (!r.ok || j.ok === false) throw new Error(j.error || j.detail || r.status);
   return j;
@@ -2285,6 +2528,18 @@ var catNames = { '电影': '电影', '剧集': '剧集', '动漫': '动漫', '�
 
 function esc(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+// 内联 onclick="fn('...')" 的 JS 字符串上下文转义：反斜杠/引号/尖括号/换行都转义，
+// 防止名称或路径里的单引号跳出字符串造成注入。
+function escJs(s) {
+  return String(s == null ? '' : s)
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/"/g, '\\"')
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n');
 }
 
 function applyModeUI(f) {
@@ -2378,11 +2633,11 @@ async function cfLoad() {
       (function(it) {
         var name = String(it.name || '');
         h += '<div class="pan-node">';
-        h += '<div class="pan-row" style="cursor:pointer" onclick="cfEnter(' + it.fileId + ')">';
+        h += '<div class="pan-row" style="cursor:pointer" onclick="cfEnter(\'' + escJs(it.fileId) + '\')">';
         h += '<span class="pan-icon folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>';
         h += '<span class="pan-name">' + esc(name) + '</span>';
         h += '</div>';
-        h += '<button class="vp-btn vp-pill" onclick="event.stopPropagation();cfSelect(' + it.fileId + ')">选用</button>';
+        h += '<button class="vp-btn vp-pill" onclick="event.stopPropagation();cfSelect(\'' + escJs(it.fileId) + '\')">选用</button>';
         h += '</div>';
       })(items[i]);
     }
@@ -2450,8 +2705,12 @@ async function loadCfg() {
     document.getElementById('outDir').value = c.output_dir || '';
     document.getElementById('srvBase').value = c.server_base || '';
     document.getElementById('panUser').value = c.pan_username || '';
-    document.getElementById('panPass').value = c.pan_password || '';
+    // 后端不再回明文密码：留空表示不修改，已设置时用占位提示
+    var pp = document.getElementById('panPass');
+    pp.value = '';
+    pp.placeholder = c.pan_password_set ? '已设置（留空不修改，填新密码则更换）' : '输入密码';
     var cfEl = document.getElementById('cacheFolderName');
+    fillProxyCfg(c);
     if (cfEl) cfEl.value = (Number(c.cache_folder_id) > 0) ? (c.cache_folder_name || ('文件夹 ' + c.cache_folder_id)) : '';
   } catch(e) {
     log('配置加载中...');
@@ -2470,6 +2729,51 @@ async function saveCfg() {
       body: JSON.stringify({ output_dir: o, server_base: s, pan_username: u, pan_password: p })
     });
     log('✓ 设置已保存');
+  } catch(e) {
+    toast(e.message, 'error');
+  }
+}
+
+function fillProxyCfg(c) {
+  document.getElementById('proxyEnable').checked = !!c.proxy_enable;
+  document.getElementById('proxyPort').value = c.proxy_port || 8097;
+  document.getElementById('embyAddr').value = c.emby_addr || '';
+  var k = document.getElementById('embyApiKey');
+  k.value = '';
+  k.placeholder = c.emby_api_key_set ? '已设置（留空不修改，填新 Key 则更换）' : '输入 API Key';
+  document.getElementById('proxyPublicBase').value = c.proxy_public_base || '';
+  document.getElementById('strmPathMap').value = c.strm_path_map || '';
+  document.getElementById('proxyBlockUa').value = c.proxy_block_ua || '';
+  document.getElementById('proxyFallback').checked = !!c.proxy_fallback_global;
+  document.getElementById('proxyPrefetch').checked = !!c.proxy_prefetch_enable;
+  document.getElementById('proxyPrefetchTtl').value = c.proxy_prefetch_ttl_hours || 2;
+  document.getElementById('proxyLinkTtl').value = c.proxy_link_ttl_hours || 12;
+  document.getElementById('proxyStatus').textContent = c.proxy_running
+    ? ('● 反代运行中，端口 ' + c.proxy_running_port)
+    : '○ 反代未运行';
+}
+
+async function saveProxyCfg() {
+  try {
+    await api('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        proxy_enable: document.getElementById('proxyEnable').checked,
+        proxy_port: parseInt(document.getElementById('proxyPort').value, 10) || 0,
+        emby_addr: document.getElementById('embyAddr').value,
+        emby_api_key: document.getElementById('embyApiKey').value,
+        proxy_public_base: document.getElementById('proxyPublicBase').value,
+        strm_path_map: document.getElementById('strmPathMap').value,
+        proxy_block_ua: document.getElementById('proxyBlockUa').value,
+        proxy_fallback_global: document.getElementById('proxyFallback').checked,
+        proxy_prefetch_enable: document.getElementById('proxyPrefetch').checked,
+        proxy_prefetch_ttl_hours: parseInt(document.getElementById('proxyPrefetchTtl').value, 10) || 0,
+        proxy_link_ttl_hours: parseInt(document.getElementById('proxyLinkTtl').value, 10) || 0
+      })
+    });
+    log('✓ 反代设置已保存并生效');
+    loadCfg();
   } catch(e) {
     toast(e.message, 'error');
   }
@@ -2530,10 +2834,10 @@ function _itemHtml(x) {
     '</div>' +
     '<div class="lib-actions">' +
       '<button class="vp-btn secondary sm" onclick="toggleLibBtn(this)" data-id="' + escAttr(x.id) + '">展开文件</button>' +
-      '<button class="vp-btn secondary sm" onclick="askRename(\'' + esc(x.id) + '\',\'' + esc(x.name) + '\')">重命名</button>' +
-      '<button class="vp-btn secondary sm" onclick="askMerge(\'' + esc(x.id) + '\',\'' + esc(cat) + '\')">改分类</button>' +
-      '<button class="vp-btn secondary sm" onclick="exportSecJson(\'' + esc(x.id) + '\')">导出秒传 json</button>' +
-      '<button class="vp-btn danger sm" onclick="delLib(\'' + esc(x.id) + '\')">删除</button>' +
+      '<button class="vp-btn secondary sm" onclick="askRename(\'' + escJs(x.id) + '\',\'' + escJs(x.name) + '\')">重命名</button>' +
+      '<button class="vp-btn secondary sm" onclick="askMerge(\'' + escJs(x.id) + '\',\'' + escJs(cat) + '\')">改分类</button>' +
+      '<button class="vp-btn secondary sm" onclick="exportSecJson(\'' + escJs(x.id) + '\')">导出秒传 json</button>' +
+      '<button class="vp-btn danger sm" onclick="delLib(\'' + escJs(x.id) + '\')">删除</button>' +
     '</div>' +
     '<div class="lib-tree" id="tree_' + esc(x.id) + '"></div>' +
   '</div>';
@@ -2568,7 +2872,7 @@ async function loadLibs() {
           '<svg class="chevron open" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>' +
           '<span class="category-tag ' + catClass + '">' + (catNames[cat] || cat || '未分类') + '</span>' +
           '<span class="category-count">' + g.length + '</span>' +
-          (g.length > 1 ? '<button class="vp-btn warning sm" style="margin-left:8px;padding:5px 10px;font-size:11px;height:28px" onclick="event.stopPropagation();mergeCat(\'' + esc(cat) + '\')">合并</button>' : '') +
+          (g.length > 1 ? '<button class="vp-btn warning sm" style="margin-left:8px;padding:5px 10px;font-size:11px;height:28px" onclick="event.stopPropagation();mergeCat(\'' + escJs(cat) + '\')">合并</button>' : '') +
         '</div>' +
         '<div class="category-body open">' + g.map(_itemHtml).join('') + '</div>' +
       '</div>';
@@ -2780,8 +3084,8 @@ function dirNodeHtml(dir, depth, libId) {
       TREE_CHEV + TREE_FOLDER +
       '<span class="folder-name">' + esc(name) + '</span>' +
       '<span class="folder-count">' + d.count + '</span>' +
-      '<button class="strip-btn" title="剥离壳目录" onclick="event.stopPropagation();stripDirBtn(this)">' + TREE_STRIP + '</button>' +
-      '<button class="delete-btn" title="删除文件夹" onclick="event.stopPropagation();removeFolderBtn(this)">' + TREE_X + '</button>' +
+      '<button class="strip-btn" title="剥离壳目录" aria-label="剥离壳目录" onclick="event.stopPropagation();stripDirBtn(this)">' + TREE_STRIP + '</button>' +
+      '<button class="delete-btn" title="删除文件夹" aria-label="删除文件夹" onclick="event.stopPropagation();removeFolderBtn(this)">' + TREE_X + '</button>' +
     '</div>' +
     '<div class="folder-body"></div>' +
   '</div>';
@@ -2794,7 +3098,7 @@ function fileRowHtml(fp, depth, libId) {
     TREE_FILE +
     '<span class="file-name" title="' + escAttr(info.name) + '">' + esc(info.name) + '</span>' +
     '<span class="file-size">' + fmtSize(info.size) + '</span>' +
-    '<button class="delete-btn" title="删除" onclick="removeFileBtn(this)">' + TREE_X + '</button>' +
+    '<button class="delete-btn" title="删除" aria-label="删除文件" onclick="removeFileBtn(this)">' + TREE_X + '</button>' +
   '</div>';
 }
 
@@ -2807,7 +3111,7 @@ function commonNodeHtml(libId) {
       TREE_CHEV + TREE_FOLDER +
       '<span class="folder-name">' + esc(ix.commonName || ix.common) + '</span>' +
       '<span class="folder-count">' + d.count + '</span>' +
-      '<button class="strip-btn" title="剥离壳目录" onclick="event.stopPropagation();stripCommonDirBtn(this)">' + TREE_STRIP + '</button>' +
+      '<button class="strip-btn" title="剥离壳目录" aria-label="剥离壳目录" onclick="event.stopPropagation();stripCommonDirBtn(this)">' + TREE_STRIP + '</button>' +
     '</div>' +
     '<div class="folder-body"></div>' +
   '</div>';
@@ -3899,9 +4203,9 @@ function panRenderNode(n, depth) {
   var cbState = n.checked ? 'checked' : '';
   var h = '<div class="pan-node">';
   h += '<div class="pan-row" style="padding-left:' + (depth * 16 + 4) + 'px">';
-  h += '<label class="vp-check"><input type="checkbox" data-key="' + n.key + '" ' + cbState + ' onclick="event.stopPropagation();panToggle(\'' + n.key + '\')"><span class="vp-check-box"></span></label>';
+  h += '<label class="vp-check"><input type="checkbox" data-key="' + escAttr(n.key) + '" ' + cbState + ' onclick="event.stopPropagation();panToggle(\'' + escJs(n.key) + '\')"><span class="vp-check-box"></span></label>';
   if (isFolder) {
-    h += '<span class="pan-chevron' + (n.expanded ? ' open' : '') + '" onclick="event.stopPropagation();panToggleDir(\'' + n.key + '\')">' +
+    h += '<span class="pan-chevron' + (n.expanded ? ' open' : '') + '" onclick="event.stopPropagation();panToggleDir(\'' + escJs(n.key) + '\')">' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></span>';
     h += '<span class="pan-icon folder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg></span>';
   } else {
@@ -4012,6 +4316,7 @@ async function panExport(mode) {
 
 async function exportBackup() {
   var r = await fetch(API + '/api/backup');
+  if (r.status === 401) { alert('需要管理员登录，页面将刷新后输入管理员密码'); location.reload(); return; }
   var blob = await r.blob();
   var a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -4026,6 +4331,7 @@ document.getElementById('restoreInput').onchange = async function() {
   var fd = new FormData();
   fd.append('file', f);
   var r = await fetch(API + '/api/restore/upload', { method: 'POST', body: fd });
+  if (r.status === 401) { alert('需要管理员登录，页面将刷新后输入管理员密码'); location.reload(); return; }
   var j = await r.json();
   if (!j.ok) { toast(j.error, 'error'); return; }
   log('恢复完成：成功 ' + j.restored + ' 个，跳过 ' + j.skipped + ' 个');
@@ -4044,6 +4350,366 @@ document.querySelectorAll('.modal-overlay').forEach(function(overlay) {
   });
 });
 
+var spaArchiveEditingId = null;
+var spaInviteItems = [];
+var spaInviteStatusText = {unused:'未使用', claimed:'已开户', expired:'已到期', revoked:'已撤销', registering:'注册中', deleted:'已删除'};
+var spaArchiveFolderCurrent = 0;
+var spaArchiveFolderStack = [];
+
+function spaMoveCard(fieldId, viewId, wide) {
+  var field = document.getElementById(fieldId);
+  var view = document.getElementById(viewId);
+  var card = field && field.closest('.glass-card');
+  if (!card || !view) return;
+  if (wide) card.classList.add('spa-wide');
+  view.appendChild(card);
+}
+
+function spaShowRoute() {
+  var names = ['overview', 'library', 'archive', 'invites', 'proxy'];
+  var raw = location.hash;
+  var route = raw.indexOf('#/') === 0 ? raw.slice(2).split(/[/?]/)[0] : '';
+  if (!route || route === '/') route = 'overview';
+  if (names.indexOf(route) < 0) route = 'overview';
+  var canonical = '#/' + route;
+  if (location.hash !== canonical) history.replaceState(null, '', canonical);
+  document.querySelectorAll('[data-spa-view]').forEach(function(view) {
+    var active = view.getAttribute('data-spa-view') === route;
+    view.classList.toggle('active', active);
+    view.hidden = !active;
+    view.setAttribute('aria-hidden', active ? 'false' : 'true');
+  });
+  document.querySelectorAll('[data-spa-link]').forEach(function(link) {
+    if (link.getAttribute('data-spa-link') === route) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  var titles = {overview:'概览', library:'媒体库', archive:'归档', invites:'邀请码', proxy:'反代设置'};
+  document.title = titles[route] + ' · 123 秒传 STRM';
+  if (route === 'archive') spaLoadArchiveJobs();
+  if (route === 'invites') spaLoadInvites();
+}
+
+function initSPA() {
+  var overview = document.getElementById('spa-overview');
+  var library = document.getElementById('spa-library');
+  var proxy = document.getElementById('spa-proxy');
+  var mode = document.getElementById('modebar');
+  if (mode && overview) { mode.style.gridColumn = '1 / -1'; overview.appendChild(mode); }
+  spaMoveCard('outDir', 'spa-overview', true);
+  spaMoveCard('content', 'spa-library', false);
+  spaMoveCard('libList', 'spa-library', false);
+  spaMoveCard('log', 'spa-overview', true);
+  spaMoveCard('proxyStatus', 'spa-proxy', true);
+  var legacy = document.getElementById('legacyContent');
+  if (legacy) legacy.remove();
+  document.getElementById('spaArchiveRows').addEventListener('click', function(e) {
+    var button = e.target.closest('button[data-archive-action]');
+    if (!button) return;
+    var id = button.getAttribute('data-job-id');
+    var action = button.getAttribute('data-archive-action');
+    if (action === 'edit') spaEditArchive(id);
+    if (action === 'run') spaRunArchive(id);
+    if (action === 'history') spaLoadArchiveHistory(id);
+    if (action === 'delete') spaDeleteArchive(id);
+  });
+  document.getElementById('spaArchiveFolderTree').addEventListener('click', function(e) {
+    var enter = e.target.closest('button[data-folder-enter]');
+    var choose = e.target.closest('button[data-folder-choose]');
+    if (enter) {
+      spaArchiveFolderStack.push({id:spaArchiveFolderCurrent, name:enter.getAttribute('data-folder-name')});
+      spaArchiveFolderCurrent = Number(enter.getAttribute('data-folder-enter'));
+      spaLoadArchiveFolders();
+    } else if (choose) {
+      document.getElementById('spaArchiveFolderID').value = choose.getAttribute('data-folder-choose');
+      document.getElementById('spaArchiveFolderName').value = choose.getAttribute('data-folder-name');
+      closeSpaArchiveFolderPicker();
+    }
+  });
+  document.getElementById('spaInviteRows').addEventListener('click', function(e) {
+    var button = e.target.closest('button[data-invite-action]');
+    if (button) spaInviteAction(button.getAttribute('data-invite-id'), button.getAttribute('data-invite-action'));
+  });
+  document.getElementById('spaInviteSearch').addEventListener('input', spaRenderInvites);
+  document.getElementById('spaInviteFilter').addEventListener('change', spaRenderInvites);
+  document.getElementById('spaInviteCodes').addEventListener('click', function(e) {
+    if (!e.currentTarget.textContent) return;
+    var box = e.currentTarget;
+    function selectInviteCodes() {
+      var selection = window.getSelection();
+      var range = document.createRange();
+      range.selectNodeContents(box);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      toast('请复制已选中的邀请码', 'info');
+    }
+    if (!navigator.clipboard || !navigator.clipboard.writeText) {
+      selectInviteCodes();
+      return;
+    }
+    navigator.clipboard.writeText(box.textContent).then(function() {
+      toast('邀请码已复制', 'success');
+    }).catch(selectInviteCodes);
+  });
+  window.addEventListener('hashchange', spaShowRoute);
+  spaShowRoute();
+}
+
+async function spaRequest(path, method, body) {
+  var opt = {method: method || 'GET'};
+  if (body !== undefined) {
+    opt.headers = {'Content-Type':'application/json'};
+    opt.body = JSON.stringify(body);
+  }
+  return api(path, opt);
+}
+
+function spaSetMessage(id, text, isError) {
+  var element = document.getElementById(id);
+  element.textContent = text || '';
+  element.style.color = isError ? 'var(--accent-red)' : '';
+}
+
+function spaResetArchive() {
+  spaArchiveEditingId = null;
+  document.getElementById('spaArchiveFormTitle').textContent = '新建归档任务';
+  ['spaArchiveName','spaArchiveFolderID','spaArchiveFolderName','spaArchiveOutput','spaArchiveBase'].forEach(function(id) {
+    document.getElementById(id).value = '';
+  });
+  document.getElementById('spaArchiveCategory').value = '定时归档';
+  document.getElementById('spaArchiveCron').value = '0 3 * * *';
+  document.getElementById('spaArchiveDeleteMode').value = 'trash';
+  document.getElementById('spaArchiveDeleteStrategy').value = 'file';
+  document.getElementById('spaArchiveSubtitles').checked = true;
+  document.getElementById('spaArchiveDelete').checked = false;
+  document.getElementById('spaArchiveEnabled').checked = true;
+}
+
+function spaOpenArchiveFolderPicker() {
+  spaArchiveFolderCurrent = 0;
+  spaArchiveFolderStack = [];
+  document.getElementById('spaArchiveFolderDlg').classList.add('show');
+  spaLoadArchiveFolders();
+}
+
+function closeSpaArchiveFolderPicker() {
+  document.getElementById('spaArchiveFolderDlg').classList.remove('show');
+}
+
+function spaArchiveFolderUp() {
+  if (!spaArchiveFolderStack.length) return;
+  spaArchiveFolderCurrent = spaArchiveFolderStack.pop().id;
+  spaLoadArchiveFolders();
+}
+
+async function spaLoadArchiveFolders() {
+  var tree = document.getElementById('spaArchiveFolderTree');
+  tree.innerHTML = '<div class="pan-loading"><span class="loading-spinner"></span> 正在加载网盘目录…</div>';
+  document.getElementById('spaArchiveFolderPath').textContent = spaArchiveFolderStack.map(function(folder) { return folder.name; }).join(' / ') || '根目录';
+  try {
+    var data = await spaRequest('/api/pan/list?parentFileId=' + encodeURIComponent(spaArchiveFolderCurrent));
+    var folders = (data.items || []).filter(function(item) { return Number(item.type) === 1; });
+    tree.innerHTML = folders.map(function(folder) {
+      return '<div class="spa-folder-row" role="listitem"><button type="button" class="vp-btn ghost sm spa-folder-name" data-folder-enter="' + esc(folder.fileId) + '" data-folder-name="' + esc(folder.name) + '">📁 ' + esc(folder.name) + '</button>' +
+        '<button type="button" class="vp-btn secondary sm" data-folder-choose="' + esc(folder.fileId) + '" data-folder-name="' + esc(folder.name) + '">选择</button></div>';
+    }).join('') || '<div class="pan-empty">此目录下没有文件夹</div>';
+  } catch (error) {
+    tree.innerHTML = '<div class="pan-empty">读取目录失败：' + esc(error.message) + '</div>';
+  }
+}
+
+async function spaLoadArchiveJobs() {
+  try {
+    var data = await spaRequest('/api/archive/jobs');
+    var jobs = data.items || [];
+    document.getElementById('spaArchiveRows').innerHTML = jobs.map(function(job) {
+      return '<tr><td>' + esc(job.name || '') + '</td><td>' + esc(job.pan_folder_name || '') + ' <span class="mono">#' + esc(job.pan_folder_id) + '</span></td>' +
+        '<td>' + esc(job.category || '-') + '</td><td class="mono">' + esc(job.cron || '-') + '</td><td>' + (job.enabled ? '启用' : '停用') + '</td><td>' +
+        '<button class="vp-btn success sm" data-archive-action="run" data-job-id="' + esc(job.id) + '">运行</button>' +
+        '<button class="vp-btn secondary sm" data-archive-action="edit" data-job-id="' + esc(job.id) + '">编辑</button>' +
+        '<button class="vp-btn secondary sm" data-archive-action="history" data-job-id="' + esc(job.id) + '">历史</button>' +
+        '<button class="vp-btn danger sm" data-archive-action="delete" data-job-id="' + esc(job.id) + '">删除</button></td></tr>';
+    }).join('') || '<tr><td colspan="6">暂无归档任务</td></tr>';
+    spaSetMessage('spaArchiveMessage', '共 ' + jobs.length + ' 个任务');
+  } catch (error) {
+    spaSetMessage('spaArchiveMessage', '加载归档任务失败：' + error.message, true);
+  }
+}
+
+async function spaSaveArchive() {
+  var folderID = Number(document.getElementById('spaArchiveFolderID').value);
+  if (!Number.isSafeInteger(folderID) || folderID <= 0) {
+    spaSetMessage('spaArchiveMessage', '请填写有效的云盘文件夹 ID', true);
+    document.getElementById('spaArchiveFolderID').focus();
+    return;
+  }
+  var job = {
+    id: spaArchiveEditingId || undefined,
+    name: document.getElementById('spaArchiveName').value.trim() || '未命名任务',
+    enabled: document.getElementById('spaArchiveEnabled').checked,
+    cron: document.getElementById('spaArchiveCron').value.trim(),
+    pan_folder_id: folderID,
+    pan_folder_name: document.getElementById('spaArchiveFolderName').value.trim(),
+    category: document.getElementById('spaArchiveCategory').value,
+    output_dir: document.getElementById('spaArchiveOutput').value.trim(),
+    server_base: document.getElementById('spaArchiveBase').value.trim(),
+    include_subtitles: document.getElementById('spaArchiveSubtitles').checked,
+    delete_after: document.getElementById('spaArchiveDelete').checked,
+    delete_mode: document.getElementById('spaArchiveDeleteMode').value,
+    delete_strategy: document.getElementById('spaArchiveDeleteStrategy').value
+  };
+  try {
+    var result = await spaRequest('/api/archive/jobs', 'POST', job);
+    if (!result.ok) throw new Error(result.error || '保存失败');
+    spaResetArchive();
+    spaSetMessage('spaArchiveMessage', '归档任务已保存');
+    await spaLoadArchiveJobs();
+  } catch (error) {
+    spaSetMessage('spaArchiveMessage', '保存失败：' + error.message, true);
+  }
+}
+
+async function spaEditArchive(id) {
+  try {
+    var result = await spaRequest('/api/archive/jobs');
+    var job = (result.items || []).find(function(item) { return item.id === id; });
+    if (!job) return;
+    spaArchiveEditingId = id;
+    document.getElementById('spaArchiveFormTitle').textContent = '编辑归档任务：' + job.name;
+    document.getElementById('spaArchiveName').value = job.name || '';
+    document.getElementById('spaArchiveFolderID').value = job.pan_folder_id || '';
+    document.getElementById('spaArchiveFolderName').value = job.pan_folder_name || '';
+    document.getElementById('spaArchiveCategory').value = job.category || '';
+    document.getElementById('spaArchiveCron').value = job.cron || '';
+    document.getElementById('spaArchiveOutput').value = job.output_dir || '';
+    document.getElementById('spaArchiveBase').value = job.server_base || '';
+    document.getElementById('spaArchiveDeleteMode').value = job.delete_mode || 'trash';
+    document.getElementById('spaArchiveDeleteStrategy').value = job.delete_strategy || 'file';
+    document.getElementById('spaArchiveSubtitles').checked = !!job.include_subtitles;
+    document.getElementById('spaArchiveDelete').checked = !!job.delete_after;
+    document.getElementById('spaArchiveEnabled').checked = !!job.enabled;
+    document.getElementById('spaArchiveName').focus();
+    window.scrollTo({top:0, behavior:'smooth'});
+  } catch (error) {
+    spaSetMessage('spaArchiveMessage', '加载任务失败：' + error.message, true);
+  }
+}
+
+async function spaRunArchive(id) {
+  try {
+    var result = await spaRequest('/api/archive/jobs/' + encodeURIComponent(id) + '/run', 'POST');
+    if (!result.ok) throw new Error(result.error || '运行失败');
+    spaSetMessage('spaArchiveMessage', '归档任务正在运行…');
+    await pollTask(result.task_id, function(task) {
+      spaSetMessage('spaArchiveMessage', task.message || '归档任务正在运行…');
+    });
+    spaSetMessage('spaArchiveMessage', '归档任务已完成');
+    spaLoadArchiveJobs();
+  } catch (error) {
+    spaSetMessage('spaArchiveMessage', '运行失败：' + error.message, true);
+  }
+}
+
+async function spaDeleteArchive(id) {
+  if (!confirm('确定删除该归档任务？')) return;
+  try {
+    var result = await spaRequest('/api/archive/jobs/' + encodeURIComponent(id), 'DELETE');
+    if (!result.ok) throw new Error(result.error || '删除失败');
+    document.getElementById('spaArchiveHistory').classList.add('hidden');
+    spaLoadArchiveJobs();
+  } catch (error) {
+    spaSetMessage('spaArchiveMessage', '删除失败：' + error.message, true);
+  }
+}
+
+async function spaLoadArchiveHistory(id) {
+  try {
+    var result = await spaRequest('/api/archive/jobs/' + encodeURIComponent(id) + '/runs');
+    var runs = result.items || [];
+    document.getElementById('spaArchiveHistory').classList.remove('hidden');
+    document.getElementById('spaArchiveHistoryRows').innerHTML = runs.map(function(run) {
+      return '<div class="glass-card" style="padding:12px;margin-top:8px"><b>' + esc(run.status) + '</b> · ' +
+        esc(run.started_at ? new Date(run.started_at * 1000).toLocaleString() : '-') + ' · 扫描 ' + esc(run.scanned_files) +
+        ' · 生成 ' + esc(run.strms_created) + ' · 删除 ' + esc(run.deleted_files) +
+        (run.failed_files && run.failed_files.length ? '<p>失败: ' + esc(run.failed_files.slice(0,5).join('; ')) + (run.failed_files.length > 5 ? '...' : '') + '</p>' : '') +
+        (run.errors && run.errors.length ? '<p>' + esc(run.errors.join('; ')) + '</p>' : '') + '</div>';
+    }).join('') || '<p>暂无运行历史</p>';
+  } catch (error) {
+    spaSetMessage('spaArchiveMessage', '读取历史失败：' + error.message, true);
+  }
+}
+
+async function spaLoadInvites() {
+  try {
+    var responses = await Promise.all([
+      spaRequest('/api/admin/stats'),
+      spaRequest('/api/admin/invites')
+    ]);
+    if (!responses[0].ok || !responses[1].ok) throw new Error((responses[0].error || responses[1].error) || '读取邀请码失败');
+    var stats = responses[0].stats || {};
+    document.getElementById('spaInviteStats').innerHTML = [['总数',stats.total],['未使用',stats.unused],['已开户',stats.claimed],['已到期',stats.expired],['已撤销',stats.revoked]].map(function(item) {
+      return '<div class="spa-stat glass-card"><b>' + esc(item[1] || 0) + '</b><span>' + item[0] + '</span></div>';
+    }).join('');
+    spaInviteItems = responses[1].items || [];
+    spaRenderInvites();
+    spaSetMessage('spaInviteMessage', '注册地址：' + location.origin + '/invite');
+  } catch (error) {
+    spaSetMessage('spaInviteMessage', '加载邀请码失败：' + error.message, true);
+  }
+}
+
+function spaRenderInvites() {
+  var query = document.getElementById('spaInviteSearch').value.trim().toLowerCase();
+  var status = document.getElementById('spaInviteFilter').value;
+  var items = spaInviteItems.filter(function(item) {
+    if (status && item.status !== status) return false;
+    return !query || [item.note, item.emby_username, item.pan_username, item.hint].some(function(value) {
+      return String(value || '').toLowerCase().indexOf(query) >= 0;
+    });
+  });
+  document.getElementById('spaInviteRows').innerHTML = items.map(function(item) {
+    var actions = '';
+    if (item.status === 'unused' || item.status === 'claimed') actions += '<button class="vp-btn danger sm" data-invite-action="revoke" data-invite-id="' + esc(item.id) + '">撤销</button>';
+    if (item.status === 'claimed') actions += '<button class="vp-btn secondary sm" data-invite-action="renew" data-invite-id="' + esc(item.id) + '">续 30 天</button>';
+    var expires = item.expires_at ? new Date(item.expires_at * 1000).toLocaleDateString() : '永久';
+    return '<tr><td>…' + esc(item.hint || '') + '</td><td>' + esc(spaInviteStatusText[item.status] || item.status) + '</td>' +
+      '<td>' + esc(item.note || '-') + '</td><td>' + esc(item.emby_username || '-') + '</td><td>' + esc(item.pan_username || '-') + '</td>' +
+      '<td>' + esc(expires) + '</td><td>' + (item.play_count || 0) + ' 次</td><td>' + actions + '</td></tr>';
+  }).join('') || '<tr><td colspan="8">' + (spaInviteItems.length ? '没有匹配的邀请码' : '还没有邀请码') + '</td></tr>';
+}
+
+async function spaCreateInvites() {
+  var count = Math.max(1, Math.min(100, Math.floor(Number(document.getElementById('spaInviteCount').value) || 1)));
+  try {
+    var result = await spaRequest('/api/admin/invites', 'POST', {
+      count: count,
+      days: Number(document.getElementById('spaInviteDays').value) || 0,
+      note: document.getElementById('spaInviteNote').value.trim()
+    });
+    if (!result.ok) throw new Error(result.error || '生成失败');
+    var codes = (result.items || []).map(function(item) { return item.code; }).join('\n');
+    var box = document.getElementById('spaInviteCodes');
+    box.textContent = codes;
+    box.style.display = codes ? 'block' : 'none';
+    await spaLoadInvites();
+    spaSetMessage('spaInviteMessage', '已生成 ' + result.items.length + ' 个邀请码；点击邀请码区域可复制。注册地址：' + location.origin + '/invite');
+  } catch (error) {
+    spaSetMessage('spaInviteMessage', '生成失败：' + error.message, true);
+  }
+}
+
+async function spaInviteAction(id, action) {
+  if (action === 'revoke' && !confirm('确定撤销该邀请码？撤销后对应用户将立即停止播放。')) return;
+  try {
+    var result = await spaRequest('/api/admin/invites/' + encodeURIComponent(id) + '/' + action, 'POST', {days:30});
+    if (!result.ok) throw new Error(result.error || '操作失败');
+    await spaLoadInvites();
+    spaSetMessage('spaInviteMessage', action === 'revoke' ? '邀请码已撤销' : '邀请码有效期已延长 30 天');
+  } catch (error) {
+    spaSetMessage('spaInviteMessage', '操作失败：' + error.message, true);
+  }
+}
+
+initSPA();
 log('🚀 123 秒传 STRM 已启动');
 log('正在加载配置...');
 loadMode();

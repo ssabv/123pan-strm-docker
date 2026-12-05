@@ -187,7 +187,7 @@ func (a *App) syncCore(expectedStrm, expectedSubs map[string]bool, strmMap, subM
 			return
 		}
 		fileName := filepath.Base(safeRelPath(asString(fileInfo["path"])))
-		url := makePlayURL(serverBase, int(firstInt64(fileInfo, "idx")), asString(fileInfo["etag"]), firstInt64(fileInfo, "size"), fileName)
+		url := a.makePlayURL(serverBase, int(firstInt64(fileInfo, "idx")), asString(fileInfo["etag"]), firstInt64(fileInfo, "size"), fileName)
 		os.MkdirAll(filepath.Dir(strmPath), 0o755)
 		os.WriteFile(strmPath, []byte(url+"\n"), 0o644)
 		mu.Lock()
@@ -527,7 +527,7 @@ func (a *App) dedupApply(libID string, deletePaths []string) map[string]any {
 	p := a.cfg.LibPath(libID)
 	bak := fmt.Sprintf("%s.bak.%d", p, time.Now().Unix())
 	if b, err := os.ReadFile(p); err == nil {
-		os.WriteFile(bak, b, 0o644)
+		_ = atomicWriteFile(bak, b, 0o600)
 	}
 
 	// 重建 idx 并写回
@@ -542,6 +542,9 @@ func (a *App) dedupApply(libID string, deletePaths []string) map[string]any {
 		newFiles = append(newFiles, nf)
 	}
 	lib["files"] = newFiles
-	a.cfg.writeLibraryFile(p, lib)
+	if err := a.cfg.writeLibraryFile(p, lib); err != nil {
+		log.Printf("[去重] 写库失败 %s: %v", p, err)
+		return map[string]any{"ok": false, "error": "保存失败"}
+	}
 	return map[string]any{"ok": true, "lib_id": libID, "removed": removed, "message": fmt.Sprintf("已删除 %d 个重复文件", removed)}
 }

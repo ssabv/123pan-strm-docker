@@ -1,17 +1,29 @@
 services:
   123pan-strm:
-    image: ssabc/123pan-strm-docker:latest
+    image: ssabc/123pan-strm-docker:beta   # beta 分支镜像；也可去掉 image 只用下面的 build 本地构建
+    build: .
     container_name: 123pan-strm
     restart: unless-stopped
     ports:
       # 左边是 NAS/宿主机端口，右边是容器端口
       - "8000:8000"
+      # Emby 反代端口：客户端连这个，不要直连 Emby 的 8096
+      - "8097:8097"
     environment:
       - TZ=Asia/Shanghai
       # 改成你的 NAS 局域网 IP；STRM 文件里会写这个地址
       - SERVER_BASE=http://192.168.31.189:8000
       - HOST=0.0.0.0
       - PORT=8000
+      # ===== 邀请码 / 反代 =====
+      - PROXY_ENABLE=true
+      - PROXY_PORT=8097
+      - EMBY_ADDR=http://emby:8096
+      # - EMBY_API_KEY=请填写Emby_API_KEY   # 示例：填好真实值后去掉行首 # 才生效
+      - PROXY_PUBLIC_BASE=http://192.168.31.189:8097
+      - STRM_PATH_MAP=/media/strm:/strm
+      # 管理端 /admin 的密码；不填会随机生成并写入 data/admin_password.txt
+      # - ADMIN_PASSWORD=   # 示例：填好真实值后去掉行首 # 才生效
     volumes:
       # 保存账号配置、秒传 JSON 库、token 缓存
       - ./data:/data
