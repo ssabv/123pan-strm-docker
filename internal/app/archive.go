@@ -96,12 +96,38 @@ func (a *App) LoadArchiveJob(id string) *ArchiveJob {
 	return nil
 }
 
+// sanitizeJobID 去掉路径分隔符与点段，杜绝 ../ 穿越（H2）
+func sanitizeJobID(id string) string {
+	safe := safeName(id)
+	for strings.Contains(safe, "..") {
+		safe = strings.ReplaceAll(safe, "..", ".")
+	}
+	return strings.Trim(safe, ". ")
+}
+
+// archiveJobPath 任务 ID 一律净化，且最终路径必须落在 jobs 目录内（H2）
+func (a *App) archiveJobPath(id string) (string, error) {
+	safe := sanitizeJobID(id)
+	if safe == "" || safe == "unnamed" || safe == "." || safe == ".." {
+		return "", fmt.Errorf("invalid job id")
+	}
+	dir := filepath.Clean(a.archiveJobsDir())
+	p := filepath.Join(dir, safe+".json")
+	rel, err := filepath.Rel(dir, p)
+	if err != nil || rel != safe+".json" {
+		return "", fmt.Errorf("invalid job id")
+	}
+	return p, nil
+}
+
 func (a *App) SaveArchiveJob(job ArchiveJob) (ArchiveJob, error) {
 	if job.ID == "" {
-		job.ID = safeName(job.Name)
-		if job.ID == "" || job.ID == "unnamed" {
-			job.ID = fmt.Sprintf("job_%d", time.Now().Unix())
-		}
+		job.ID = sanitizeJobID(job.Name)
+	} else {
+		job.ID = sanitizeJobID(job.ID)
+	}
+	if job.ID == "" || job.ID == "unnamed" {
+		job.ID = fmt.Sprintf("job_%d", time.Now().Unix())
 	}
 	if job.DeleteMode == "" {
 		job.DeleteMode = "trash"
@@ -109,23 +135,40 @@ func (a *App) SaveArchiveJob(job ArchiveJob) (ArchiveJob, error) {
 	if job.DeleteStrategy == "" {
 		job.DeleteStrategy = "file"
 	}
-	os.MkdirAll(a.archiveJobsDir(), 0o755)
-	WriteJSONFile(filepath.Join(a.archiveJobsDir(), job.ID+".json"), job)
+	p, err := a.archiveJobPath(job.ID)
+	if err != nil {
+		return job, err
+	}
+	os.MkdirAll(a.archiveJobsDir(), 0o700)
+	if err := WriteJSONFile(p, job); err != nil {
+		return job, err
+	}
 	a.scheduleArchiveJob(job)
 	return job, nil
 }
 
-func (a *App) DeleteArchiveJob(id string) {
-	a.unscheduleArchiveJob(id)
-	os.Remove(filepath.Join(a.archiveJobsDir(), id+".json"))
+func (a *App) DeleteArchiveJob(id string) error {
+	p, err := a.archiveJobPath(id)
+	if err != nil {
+		return err
+	}
+	a.unscheduleArchiveJob(sanitizeJobID(id))
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 func (a *App) saveArchiveRun(run *ArchiveRun) {
-	os.MkdirAll(a.archiveHistoryDir(), 0o755)
-	WriteJSONFile(filepath.Join(a.archiveHistoryDir(), fmt.Sprintf("%s-%d.json", run.JobID, run.StartedAt)), run)
+	os.MkdirAll(a.archiveHistoryDir(), 0o700)
+	name := fmt.Sprintf("%s-%d.json", sanitizeJobID(run.JobID), run.StartedAt)
+	if err := WriteJSONFile(filepath.Join(a.archiveHistoryDir(), name), run); err != nil {
+		log.Printf("[归档] 保存运行历史失败: %v", err)
+	}
 }
 
 func (a *App) LoadArchiveRuns(jobID string, limit int) []ArchiveRun {
+	jobID = sanitizeJobID(jobID)
 	runs := []ArchiveRun{}
 	entries, _ := os.ReadDir(a.archiveHistoryDir())
 	paths := []string{}
@@ -293,7 +336,13 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 		lib["id"] = safeName(fmt.Sprintf("%s_%d", asString(lib["id"]), start))
 		p = a.cfg.LibPath(asString(lib["id"]))
 	}
-	a.cfg.writeLibraryFile(p, lib)
+	if err := a.cfg.writeLibraryFile(p, lib); err != nil {
+		run.Status = "failed"
+		run.Errors = append(run.Errors, "秒传库保存失败")
+		log.Printf("[归档] 秒传库保存失败 %s: %v", p, err)
+		emit(map[string]any{"message": run.Errors[0], "progress": 30, "error": run.Errors[0]})
+		return
+	}
 	if _, err := os.Stat(p); err != nil {
 		run.Status = "failed"
 		run.Errors = append(run.Errors, "秒传库保存失败: "+p)
@@ -367,7 +416,7 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 		ext := strings.ToLower(filepath.Ext(rel))
 		target := filepath.Join(outRoot, relWithoutSuffix(rel, ext)+".strm")
 		os.MkdirAll(filepath.Dir(target), 0o755)
-		url := makePlayURL(serverBase, libIdx[f.FileId], f.Etag, f.Size, filepath.Base(rel))
+		url := a.makePlayURL(serverBase, libIdx[f.FileId], f.Etag, f.Size, filepath.Base(rel))
 		if err := os.WriteFile(target, []byte(url+"\n"), 0o644); err != nil {
 			mark(f, false)
 			log.Printf("[归档] STRM 写入失败 %s: %v", target, err)
