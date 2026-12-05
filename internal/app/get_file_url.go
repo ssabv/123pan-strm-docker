@@ -197,11 +197,6 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 		return ""
 	}
 	realURL = string(decoded)
-	// 上游返回 URL 先校验 https + host 白名单再请求（M7，防 SSRF）
-	if err := validateUpstreamURL(realURL); err != nil {
-		log.Printf("[播放] 上游链接校验失败: %v", err)
-		return ""
-	}
 
 	client := &http.Client{
 		Timeout: 30 * time.Second,
@@ -220,7 +215,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	if resp.StatusCode == 302 {
 		finalURL = resp.Header.Get("Location")
 	} else if resp.StatusCode < 300 {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		body, _ := io.ReadAll(resp.Body)
 		var rd map[string]any
 		if err := json.Unmarshal(body, &rd); err == nil {
 			if dt, ok := rd["data"].(map[string]any); ok {
@@ -255,14 +250,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 		}(driver, fileInfo, name)
 	}
 
-	if finalURL != "" {
-		if err := validateUpstreamURL(finalURL); err != nil {
-			log.Printf("[播放] 直链校验失败: %v", err)
-			return ""
-		}
-		// 日志不打直链（M6）
-		log.Printf("[播放] 已获取 %s 的播放直链", name)
-	}
+	log.Printf("[播放] 获取到 %s 的真实 URL: %s", name, finalURL)
 	return finalURL
 }
 

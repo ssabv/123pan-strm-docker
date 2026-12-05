@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"log"
 	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 
@@ -18,11 +16,16 @@ var errUnsupportedFormat = errors.New("unsupported format")
 var (
 	indexHTMLBytes    []byte
 	settingsYAMLBytes []byte
+	archiveHTMLBytes  []byte
 )
 
 func SetEmbedded(indexHTML, settingsYAML []byte) {
 	indexHTMLBytes = indexHTML
 	settingsYAMLBytes = settingsYAML
+}
+
+func SetArchiveEmbedded(b []byte) {
+	archiveHTMLBytes = b
 }
 
 func LoadYAMLMap(p string) map[string]any {
@@ -50,42 +53,7 @@ var settingsYAMLOrder = []string{
 	"SPLIT_FOLDER",
 }
 
-// atomicWriteFile 临时文件 + rename 原子写，权限在 rename 前定死，
-// 避免半截文件与宽权限窗口。敏感文件统一 0600。
-func atomicWriteFile(p string, b []byte, perm os.FileMode) error {
-	dir := filepath.Dir(p)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".tmp-*")
-	if err != nil {
-		return err
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpName, p); err != nil {
-		return err
-	}
-	return os.Chmod(p, perm)
-}
-
-// WriteYAMLFile settings.yaml 含网盘密码：0600 + 原子写，失败返回 error（H4）
-func WriteYAMLFile(p string, m map[string]any) error {
+func WriteYAMLFile(p string, m map[string]any) {
 	node := &yaml.Node{Kind: yaml.MappingNode}
 	written := map[string]bool{}
 	// 先按固定顺序输出已知字段
@@ -121,12 +89,10 @@ func WriteYAMLFile(p string, m map[string]any) error {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(node); err != nil {
-		enc.Close()
-		return err
+	if err := enc.Encode(node); err == nil {
+		os.WriteFile(p, buf.Bytes(), 0o644)
 	}
 	enc.Close()
-	return atomicWriteFile(p, buf.Bytes(), 0o600)
 }
 
 func toYAMLNode(v any) (*yaml.Node, error) {
@@ -172,18 +138,12 @@ func ReadJSONList(p string) []any {
 	return l
 }
 
-// WriteJSONFile config/cache/库/归档任务等均可能含凭据或 etag：
-// 统一 0600 + 原子写，失败返回 error 由调用方上报（H4）
-func WriteJSONFile(p string, v any) error {
+func WriteJSONFile(p string, v any) {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return err
+		return
 	}
-	if err := atomicWriteFile(p, b, 0o600); err != nil {
-		log.Printf("[存储] 写入 %s 失败: %v", p, err)
-		return err
-	}
-	return nil
+	os.WriteFile(p, b, 0o644)
 }
 
 func strconvItoa(n int64) string {

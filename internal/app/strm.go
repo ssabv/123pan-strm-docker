@@ -8,73 +8,15 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// playLinkTTL STRM 是长期文件，签名有效期默认 365 天，可用 PLAY_LINK_TTL_HOURS 调整。
-// 过期后重新生成/同步 STRM 即可刷新签名。
-func playLinkTTL() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("PLAY_LINK_TTL_HOURS")); v != "" {
-		if h, err := strconv.Atoi(v); err == nil && h > 0 {
-			return time.Duration(h) * time.Hour
-		}
-	}
-	return 365 * 24 * time.Hour
-}
-
-// makePlayURL 生成带 HMAC 签名的播放链接（C2）：/play 无签名一律拒绝，
-// STRM 里必须带签名才能保持播放可用。签名绑定 file_id+etag+size+filename+过期时间，
-// 复用邀请模块的 master key（initCommunity 懒初始化，保证与校验端同一把钥匙）。
-func (a *App) makePlayURL(base string, fileID int, etag string, size int64, filename string) string {
+func makePlayURL(base string, fileID int, etag string, size int64, filename string) string {
 	etagEnc := url.PathEscape(etag)
 	fnEnc := url.PathEscape(filename)
-	u := strings.TrimRight(base, "/") + fmt.Sprintf("/play/%d/%s/%d/%s", fileID, etagEnc, size, fnEnc)
-	if err := a.initCommunity(); err != nil || a.invites == nil {
-		log.Printf("[播放] 签名密钥初始化失败，生成的 STRM 链接将无法播放: %v", err)
-		return u
-	}
-	exp := time.Now().Add(playLinkTTL()).Unix()
-	expStr := strconv.FormatInt(exp, 10)
-	sig := a.invites.Sign("play", strconv.Itoa(fileID), etag, strconv.FormatInt(size, 10), filename, expStr)
-	return u + "?e=" + expStr + "&s=" + sig
-}
-
-// verifyProjectPlaySignature 校验无 uid 的项目账号播放链接签名（C2）
-func (a *App) verifyProjectPlaySignature(r *http.Request, fileID, etag string, size int64, filename string) bool {
-	expStr := r.URL.Query().Get("e")
-	sig := r.URL.Query().Get("s")
-	if expStr == "" || sig == "" {
-		return false
-	}
-	exp, err := strconv.ParseInt(expStr, 10, 64)
-	if err != nil || exp < time.Now().Unix() {
-		return false
-	}
-	if err := a.initCommunity(); err != nil || a.invites == nil {
-		return false
-	}
-	return a.invites.VerifySign(sig, "play", fileID, etag, strconv.FormatInt(size, 10), filename, expStr)
-}
-
-// verifyLegacyPlaySignature 旧格式 /play/{lib_id}/{idx} 同样要求签名（C2）。
-// 旧 STRM 无签名会被拒绝，需重新生成（新格式带签名）。
-func (a *App) verifyLegacyPlaySignature(r *http.Request, libID, idx string) bool {
-	expStr := r.URL.Query().Get("e")
-	sig := r.URL.Query().Get("s")
-	if expStr == "" || sig == "" {
-		return false
-	}
-	exp, err := strconv.ParseInt(expStr, 10, 64)
-	if err != nil || exp < time.Now().Unix() {
-		return false
-	}
-	if err := a.initCommunity(); err != nil || a.invites == nil {
-		return false
-	}
-	return a.invites.VerifySign(sig, "play-legacy", libID, idx, expStr)
+	return strings.TrimRight(base, "/") + fmt.Sprintf("/play/%d/%s/%d/%s", fileID, etagEnc, size, fnEnc)
 }
 
 func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, fastMode bool) bool {
@@ -82,10 +24,6 @@ func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, f
 	url := a.getFileURLWithEtagCandidates(name, asString(fileInfo["etag"]), firstInt64(fileInfo, "size"), fastMode)
 	if url == "" || strings.Contains(url, "222.186.21.40:33333/NGGYU.mp4") {
 		log.Printf("[字幕] 获取直链失败，跳过: %s", name)
-		return false
-	}
-	if err := validateUpstreamURL(url); err != nil {
-		log.Printf("[字幕] 直链校验失败，跳过: %s: %v", name, err)
 		return false
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -98,18 +36,12 @@ func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, f
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == 200 {
-		// 字幕下载限大小（64MB，含 .sup 图形字幕），超限拒绝落盘（M7）
-		const maxSubtitleBytes = 64 << 20
-		b, err := io.ReadAll(io.LimitReader(resp.Body, maxSubtitleBytes+1))
-		if err != nil || len(b) > maxSubtitleBytes {
-			log.Printf("[字幕] 下载失败或超过大小上限: %s", name)
+		b, err := io.ReadAll(resp.Body)
+		if err != nil {
 			return false
 		}
 		os.MkdirAll(filepath.Dir(targetPath), 0o755)
-		if err := os.WriteFile(targetPath, b, 0o644); err != nil {
-			log.Printf("[字幕] 写盘失败: %s: %v", name, err)
-			return false
-		}
+		os.WriteFile(targetPath, b, 0o644)
 		log.Printf("[字幕] 已下载: %s", targetPath)
 		return true
 	}
@@ -167,7 +99,7 @@ func (a *App) generateStrmTask(libID, outputDir, serverBase string, includeSubti
 			target := filepath.Join(outRoot, relWithoutSuffix(rel, filepath.Ext(rel))+".strm")
 			os.MkdirAll(filepath.Dir(target), 0o755)
 			fileName := filepath.Base(rel)
-			url := a.makePlayURL(serverBase, f.idx, f.etag, f.size, fileName)
+			url := makePlayURL(serverBase, f.idx, f.etag, f.size, fileName)
 			os.WriteFile(target, []byte(url+"\n"), 0o644)
 			count++
 			if len(examples) < 10 {
