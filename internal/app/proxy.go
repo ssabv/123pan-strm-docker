@@ -595,9 +595,15 @@ func (p *EmbyProxy) mapPath(embyPath string) (string, bool) {
 	return "", false
 }
 
-// resolveFor 邀请用户用自己的账号；普通用户走项目账号
+// resolveFor 邀请用户用自己的账号；普通用户走项目账号。
+// 旧无签名 STRM 不用重新生成：反代已识别播放用户，这里只从 STRM 内容
+// 取 etag/size（旧格式 /play/{lib_id}/{idx} 查库文件），再用该用户自己
+// 账号解析；直连管理端口的无签名 /play 请求仍在 handlePlay 被拒绝。
 func (p *EmbyProxy) resolveFor(uid string, inv *Invite, content string) (string, error) {
 	ref, err := parsePlayRef(content)
+	if err != nil {
+		ref, err = p.parseLegacyPlayRef(content)
+	}
 	if err != nil {
 		// 直接就是 http 链接的情况（外部直链），原样交给客户端
 		if strings.HasPrefix(content, "http://") || strings.HasPrefix(content, "https://") {
@@ -653,6 +659,44 @@ func parsePlayRef(content string) (*PlayRef, error) {
 			}
 			return &PlayRef{Name: name, Etag: segs[i+2], Size: size}, nil
 		}
+	}
+	return nil, errors.New("媒体源不是 123 网盘 STRM 播放地址")
+}
+
+// parseLegacyPlayRef 解析旧格式 /play/{lib_id}/{idx}（无签名旧 STRM）。
+// 仅反代内部调用：播放用户已在 handleStream 识别并校验邀请状态，
+// 这里只查库文件拿 etag/size/文件名，不做任何账号回退。
+func (p *EmbyProxy) parseLegacyPlayRef(content string) (*PlayRef, error) {
+	u, err := url.Parse(strings.TrimSpace(content))
+	if err != nil {
+		return nil, fmt.Errorf("无法解析媒体源: %v", err)
+	}
+	segs := strings.Split(strings.Trim(u.Path, "/"), "/")
+	for i, s := range segs {
+		if !strings.EqualFold(s, "play") || i+2 >= len(segs) || i+3 != len(segs) {
+			continue
+		}
+		libID, err1 := url.PathUnescape(segs[i+1])
+		idx, err2 := strconv.Atoi(segs[i+2])
+		if err1 != nil || err2 != nil || libID == "" || idx < 0 {
+			return nil, errors.New("旧 STRM 播放地址异常")
+		}
+		lib, err := p.app.cfg.LoadLib(libID)
+		if err != nil {
+			return nil, errors.New("旧 STRM 对应的媒体库不存在")
+		}
+		files := asAnySlice(lib["files"])
+		if idx >= len(files) {
+			return nil, errors.New("旧 STRM 对应的文件不存在")
+		}
+		fm, _ := files[idx].(map[string]any)
+		name := filepath.Base(safeRelPath(asString(fm["path"])))
+		etag := asString(fm["etag"])
+		size := firstInt64(fm, "size")
+		if name == "" || name == "." || etag == "" || size <= 0 {
+			return nil, errors.New("旧 STRM 对应的文件信息不完整")
+		}
+		return &PlayRef{Name: name, Etag: etag, Size: size}, nil
 	}
 	return nil, errors.New("媒体源不是 123 网盘 STRM 播放地址")
 }
