@@ -31,9 +31,7 @@ type Config struct {
 	DefaultPort       string
 	DefaultServerBase string
 
-	// settingsMu 保护 settings 与 config.json 的并发读写（M4）
-	settingsMu sync.RWMutex
-	settings   map[string]any
+	settings map[string]any
 
 	libSumMu sync.Mutex
 	libSums  map[string]libSummary
@@ -107,21 +105,21 @@ func expandPath(p string) string {
 }
 
 func (c *Config) initDirs() {
-	os.MkdirAll(c.DataDir, 0o700)
-	os.MkdirAll(c.LibDir, 0o700)
+	os.MkdirAll(c.DataDir, 0o755)
+	os.MkdirAll(c.LibDir, 0o755)
 }
 
 func (c *Config) EnsureSettingsYAML(builtin []byte) {
 	if _, err := os.Stat(c.SettingsPath); err == nil {
-		// 已有文件也收紧权限（含网盘密码，H4）
-		_ = os.Chmod(c.SettingsPath, 0o600)
 		return
 	}
-	_ = atomicWriteFile(c.SettingsPath, builtin, 0o600)
+	if err := os.MkdirAll(filepath.Dir(c.SettingsPath), 0o755); err == nil {
+		os.WriteFile(c.SettingsPath, builtin, 0o644)
+	}
 }
 
 func (c *Config) EnsureCacheFile() {
-	os.MkdirAll(filepath.Dir(c.CachePath), 0o700)
+	os.MkdirAll(filepath.Dir(c.CachePath), 0o755)
 	if _, err := os.Stat(c.CachePath); os.IsNotExist(err) {
 		data := map[string]any{
 			"accessToken":     "",
@@ -129,40 +127,24 @@ func (c *Config) EnsureCacheFile() {
 			"lastDeleteTime":  "",
 			"accountHash":     "",
 		}
-		// cache.json 含 accessToken：0600 + 原子写（H4）
-		_ = WriteJSONFile(c.CachePath, data)
-	} else {
-		_ = os.Chmod(c.CachePath, 0o600)
+		b, _ := json.MarshalIndent(data, "", "  ")
+		os.WriteFile(c.CachePath, b, 0o644)
 	}
-	_ = os.Chmod(c.ConfigFile, 0o600)
 }
 
-// Settings 返回 settings 的副本，调用方改副本不会竞态/污染内部状态（M4）
-func (c *Config) Settings() map[string]any {
-	c.settingsMu.RLock()
-	if c.settings != nil {
-		cp := make(map[string]any, len(c.settings))
-		for k, v := range c.settings {
-			cp[k] = v
-		}
-		c.settingsMu.RUnlock()
-		return cp
-	}
-	c.settingsMu.RUnlock()
-
-	c.settingsMu.Lock()
-	defer c.settingsMu.Unlock()
+func (c *Config) loadSettingsYAML() map[string]any {
+	c.settings = LoadYAMLMap(c.SettingsPath)
 	if c.settings == nil {
-		c.settings = LoadYAMLMap(c.SettingsPath)
-		if c.settings == nil {
-			c.settings = map[string]any{}
-		}
+		c.settings = map[string]any{}
 	}
-	cp := make(map[string]any, len(c.settings))
-	for k, v := range c.settings {
-		cp[k] = v
+	return c.settings
+}
+
+func (c *Config) Settings() map[string]any {
+	if c.settings == nil {
+		return c.loadSettingsYAML()
 	}
-	return cp
+	return c.settings
 }
 
 func (c *Config) getIntSetting(key string, def int) int {
@@ -224,97 +206,23 @@ func (c *Config) Config() map[string]any {
 	return out
 }
 
-// SaveConfig 落盘 config.json；明文密码只存 settings.yaml 一处，
-// config.json 不再重复保存 pan_password（C1/H4）。失败返回 error。
-func (c *Config) SaveConfig(v map[string]any) error {
-	cp := make(map[string]any, len(v))
-	for k, val := range v {
-		if k == "pan_password" {
-			continue
-		}
-		cp[k] = val
-	}
-	c.settingsMu.Lock()
-	defer c.settingsMu.Unlock()
-	// 旧 config.json 里的密码先迁移到 settings.yaml 再剥离，避免丢失
-	if pw := asString(v["pan_password"]); pw != "" {
-		data := LoadYAMLMap(c.SettingsPath)
-		if data == nil {
-			data = map[string]any{}
-		}
-		if asString(data["123PAN_PASSWORD"]) != pw {
-			data["123PAN_PASSWORD"] = pw
-			if asString(data["123PAN_USERNAME"]) == "" {
-				data["123PAN_USERNAME"] = asString(v["pan_username"])
-			}
-			if err := WriteYAMLFile(c.SettingsPath, data); err != nil {
-				return err
-			}
-			c.settings = data
-		}
-	}
-	return WriteJSONFile(c.ConfigFile, cp)
+func (c *Config) SaveConfig(v map[string]any) {
+	WriteJSONFile(c.ConfigFile, v)
 }
 
-func (c *Config) UpdateSettingsAccount(username, password string) error {
+func (c *Config) UpdateSettingsAccount(username, password string) {
 	data := c.Settings()
 	ou, _ := data["123PAN_USERNAME"].(string)
 	op, _ := data["123PAN_PASSWORD"].(string)
 	data["123PAN_USERNAME"] = username
 	data["123PAN_PASSWORD"] = password
-	if err := WriteYAMLFile(c.SettingsPath, data); err != nil {
-		return err
-	}
+	WriteYAMLFile(c.SettingsPath, data)
 	if ou != username || op != password {
 		if _, err := os.Stat(c.CachePath); err == nil {
 			os.Remove(c.CachePath)
 		}
 	}
-	c.settingsMu.Lock()
 	c.settings = data
-	c.settingsMu.Unlock()
-	return nil
-}
-
-// uiOverridesKey 记录哪些设置已在管理 UI 保存过：这些键以 settings.yaml 为准，
-// 不再被同名环境变量覆盖（否则 Docker 里配了 env 时 UI 改了也不生效）。
-const uiOverridesKey = "_UI_OVERRIDES"
-
-// UpdateSettingsValues 把一组设置合并写回 settings.yaml 并更新内存副本。
-// markUI 为 true 时把这些键记入 _UI_OVERRIDES（UI 保存的设置优先于环境变量）。
-func (c *Config) UpdateSettingsValues(values map[string]any, markUI bool) error {
-	c.settingsMu.Lock()
-	defer c.settingsMu.Unlock()
-	data := LoadYAMLMap(c.SettingsPath)
-	if data == nil {
-		data = map[string]any{}
-	}
-	for k, v := range values {
-		data[k] = v
-	}
-	if markUI {
-		seen := map[string]bool{}
-		var keys []string
-		for _, k := range strings.Split(asString(data[uiOverridesKey]), ",") {
-			if k = strings.TrimSpace(k); k != "" && !seen[k] {
-				seen[k] = true
-				keys = append(keys, k)
-			}
-		}
-		for k := range values {
-			if !seen[k] {
-				seen[k] = true
-				keys = append(keys, k)
-			}
-		}
-		sort.Strings(keys)
-		data[uiOverridesKey] = strings.Join(keys, ",")
-	}
-	if err := WriteYAMLFile(c.SettingsPath, data); err != nil {
-		return err
-	}
-	c.settings = data
-	return nil
 }
 
 func (c *Config) LibPath(libID string) string {
@@ -445,12 +353,8 @@ func (c *Config) ListLibraries() []map[string]any {
 func (c *Config) libSummaryCached(id string, mod time.Time, size int64) map[string]any {
 	c.libSumMu.Lock()
 	if s, ok := c.libSums[id]; ok && s.size == size && s.mtime.Equal(mod) {
-		row := make(map[string]any, len(s.row))
-		for k, v := range s.row {
-			row[k] = v
-		}
 		c.libSumMu.Unlock()
-		return row
+		return s.row
 	}
 	c.libSumMu.Unlock()
 

@@ -1,5 +1,3 @@
-# 安全提示（L4）：下面所有密码/API Key 都是占位示例，部署前必须改成自己的，
-# 不要把真实密钥提交到代码仓库；管理接口已要求管理员密码（ADMIN_PASSWORD 或 data/admin_password.txt）。
 # 文件夹结构示例：
 # 123Pan-Unlimited-WebDAV/
 # ├── main.exe
@@ -21,7 +19,7 @@ DATABASE_PATH: "./PAN123DATABASE.db"
 
 # WebDAV 账号
 WEBDAV_USERNAME: "admin"
-# WebDAV 密码（必须修改，不要用示例值暴露 WebDAV）
+# WebDAV 密码
 WEBDAV_PASSWORD: "123456"
 # WebDAV IP (保持默认即可)
 WEBDAV_HOST: "0.0.0.0"
@@ -29,7 +27,7 @@ WEBDAV_HOST: "0.0.0.0"
 WEBDAV_PORT: 8000
 
 
-# 123云盘账号（必须改成自己的；密码只存本文件，文件权限应为 0600）
+# 123云盘账号
 123PAN_USERNAME: "13566666666"
 # 123云盘密码
 123PAN_PASSWORD: "123456"
@@ -49,29 +47,3 @@ CACHE_FOLDER_ID: 0
 # 当你使用我提供的数据库时, 务必设置为True
 # 当你使用你自己的数据库, 且数据库内条目较少时，可以设置为False
 SPLIT_FOLDER: True
-
-# ================= Emby 反代 + 邀请码（多用户） =================
-# 开启后，同一进程会额外监听 PROXY_PORT，作为 Emby 的反向代理。
-# 客户端只连反代地址，播放时按“当前 Emby 用户 -> 邀请码 -> 该用户自己的 123 网盘”取直链。
-PROXY_ENABLE: false
-# 反代监听端口（客户端访问这个端口，而不是 Emby 的 8096）
-PROXY_PORT: 8097
-# 上游 Emby 地址（容器内请填 Emby 容器名，如 http://emby:8096）
-EMBY_ADDR: "http://127.0.0.1:8096"
-# Emby API Key（Emby 后台 -> 高级 -> API 密钥），开户/查条目路径必需
-EMBY_API_KEY: ""
-# 客户端访问反代用的公网地址；留空则按请求 Host 自动推断（有域名/反代时建议填）
-PROXY_PUBLIC_BASE: ""
-# Emby 看到的媒体路径前缀 : 本容器内的实际路径前缀，多组用逗号分隔
-# 例：Emby 里是 /media/strm/电影/a.strm，本容器挂载在 /strm/电影/a.strm
-STRM_PATH_MAP: "/media/strm:/strm"
-# 屏蔽的客户端 UA 关键字（逗号分隔、不区分大小写），留空不屏蔽
-PROXY_BLOCK_UA: ""
-# 没有绑定邀请码的用户（例如管理员自己）是否回退到项目账号播放
-PROXY_FALLBACK_GLOBAL: false   # 默认关（H1）：到期/撤销绝不回退；从未绑定用户是否回退也由此控制
-# 播放直链签名有效期（小时）
-PROXY_LINK_TTL_HOURS: 12
-# 预提取下一集直链（按用户隔离缓存，用用户自己的网盘账号解析）
-PROXY_PREFETCH_ENABLE: true
-# 预提取直链缓存有效期（小时）
-PROXY_PREFETCH_TTL_HOURS: 2

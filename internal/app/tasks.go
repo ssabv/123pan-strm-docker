@@ -4,12 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"runtime"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -22,26 +19,6 @@ type App struct {
 	cron        *cron.Cron
 	cronMu      sync.Mutex
 	cronEntries map[string]cron.EntryID
-
-	// 限流器（按 App 实例隔离，避免全局状态串扰，H5）
-	limitersOnce  sync.Once
-	claimLimiter  *attemptLimiter
-	verifyLimiter *attemptLimiter
-	adminLimiter  *attemptLimiter
-
-	// 邀请码 / 多用户相关（首次访问时懒加载）
-	invites  *InviteStore
-	cloud    *CloudManager
-	emby     atomic.Pointer[EmbyClient]
-	commOnce sync.Once
-	commErr  error
-
-	// Emby 反代运行时（UI 保存后热切换：启停/换端口/换上游都不用重启进程）
-	proxyMu      sync.Mutex
-	proxySrv     *http.Server
-	proxyLn      net.Listener
-	proxyPort    string
-	proxyHandler *proxySwapHandler
 }
 
 func NewApp(cfg *Config) *App {
@@ -126,18 +103,11 @@ func (a *App) startTask(name string, run func(emit func(map[string]any))) string
 	return taskID
 }
 
-// getTask 返回副本，调用方在锁外读字段不与 emit 写竞态（M4）。
-// Result 为浅拷贝：emit 只整体替换 Result、不原地改其内部 map。
 func (a *App) getTask(taskID string) *TaskState {
 	a.cleanupTasks()
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	t := a.tasks[taskID]
-	if t == nil {
-		return nil
-	}
-	cp := *t
-	return &cp
+	return a.tasks[taskID]
 }
 
 func fmtErrMsg(r any) string {

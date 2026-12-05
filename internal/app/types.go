@@ -17,11 +17,11 @@ var SUBTITLE_EXTS = map[string]bool{
 const BAD_CHARS = `<>:"/\\|?*`
 
 var CATEGORY_DIRS = map[string]string{
-	"电影":   "电影",
-	"剧集":   "剧集",
-	"动漫":   "动漫",
-	"纪录片":  "纪录片",
-	"综艺":   "综艺",
+	"电影":  "电影",
+	"剧集":  "剧集",
+	"动漫":  "动漫",
+	"纪录片": "纪录片",
+	"综艺":  "综艺",
 	"定时归档": "定时归档",
 }
 
@@ -78,19 +78,6 @@ type ConfigReq struct {
 	PanPassword      string `json:"pan_password"`
 	CacheFolderID    *int64 `json:"cache_folder_id"`
 	CacheFolderName  string `json:"cache_folder_name"`
-
-	// Emby 反代设置（指针区分未传/传空；EmbyAPIKey 留空=不修改）
-	ProxyEnable         *bool   `json:"proxy_enable"`
-	ProxyPort           *int    `json:"proxy_port"`
-	EmbyAddr            *string `json:"emby_addr"`
-	EmbyAPIKey          *string `json:"emby_api_key"`
-	ProxyPublicBase     *string `json:"proxy_public_base"`
-	StrmPathMap         *string `json:"strm_path_map"`
-	ProxyBlockUA        *string `json:"proxy_block_ua"`
-	ProxyFallbackGlobal *bool   `json:"proxy_fallback_global"`
-	ProxyLinkTTLHours   *int    `json:"proxy_link_ttl_hours"`
-	ProxyPrefetchEnable *bool   `json:"proxy_prefetch_enable"`
-	ProxyPrefetchTTL    *int    `json:"proxy_prefetch_ttl_hours"`
 }
 
 type UpdateLibReq struct {
