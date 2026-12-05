@@ -248,3 +248,70 @@ func TestClientFilter(t *testing.T) {
 		t.Fatalf("被屏蔽客户端应 403，实际 %d", rec.Code)
 	}
 }
+
+// 旧无签名 STRM（含旧格式 /play/{lib}/{idx}）经反代播放不用重新生成：
+// 反代识别邀请用户后查库取 etag，用该用户账号解析（此处 stub 解析器）。
+func TestOldUnsignedStrmViaProxy(t *testing.T) {
+	srv := fakeEmby(t)
+	defer srv.Close()
+	p := newTestProxy(t, srv.URL)
+	p.opt.FallbackGlobal = false
+
+	// 库文件：旧格式 idx=0 对应 movie.mkv
+	p.app.cfg.LibDir = filepath.Join(t.TempDir(), "libraries")
+	if err := os.MkdirAll(p.app.cfg.LibDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lib := `{"files":[{"path":"/media/movie.mkv","etag":"abcdef","size":1000}]}`
+	if err := os.WriteFile(filepath.Join(p.app.cfg.LibDir, "lib1.json"), []byte(lib), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ref, err := p.parseLegacyPlayRef("http://nas:8000/play/lib1/0")
+	if err != nil || ref.Name != "movie.mkv" || ref.Etag != "abcdef" || ref.Size != 1000 {
+		t.Fatalf("旧格式解析失败: %+v err=%v", ref, err)
+	}
+	if _, err := p.parseLegacyPlayRef("http://nas:8000/play/lib1/9"); err == nil {
+		t.Fatal("越界 idx 应报错")
+	}
+
+	// STRM 文件内容是旧无签名链接
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "strm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "strm", "movie.strm"), []byte("http://nas:8000/play/lib1/0"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.opt.PathMaps = [][2]string{{"/media/strm", filepath.Join(dir, "strm")}}
+	stub := &stubResolver{url: "https://cdn.example.com/real.mkv"}
+	p.resolver = stub
+
+	// 绑定邀请用户 u1（fakeEmby 的 /Users/Me 返回 u1）
+	codes, _ := p.app.invites.CreateInvites(1, 0, "")
+	inv, token, _ := p.app.invites.Reserve(codes[0]["code"].(string))
+	if err := p.app.invites.Finalize(inv.ID, token, "u1", "bob", "pan", "sec", 0); err != nil {
+		t.Fatal(err)
+	}
+	exp := time.Now().Add(time.Hour).Unix()
+	sig := p.app.invites.Sign("u1", "item1", strconv.FormatInt(exp, 10))
+	req := httptest.NewRequest(http.MethodGet, "/videos/item1/stream?u=u1&e="+strconv.FormatInt(exp, 10)+"&s="+sig, nil)
+	rec := httptest.NewRecorder()
+	p.handleStream(rec, req)
+	if rec.Code != http.StatusFound {
+		t.Fatalf("旧 STRM 经反代应 302，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	if stub.gotUser != "u1" {
+		t.Fatalf("应按播放用户解析，实际 %q", stub.gotUser)
+	}
+
+	// 到期用户拒绝，不回退
+	p.app.invites.mu.Lock()
+	p.app.invites.invites[inv.ID].ExpiresAt = time.Now().Add(-time.Hour).Unix()
+	p.app.invites.mu.Unlock()
+	p.cache = newDirectLinkCache()
+	rec2 := httptest.NewRecorder()
+	p.handleStream(rec2, httptest.NewRequest(http.MethodGet, "/videos/item1/stream?u=u1&e="+strconv.FormatInt(exp, 10)+"&s="+sig, nil))
+	if rec2.Code != http.StatusForbidden {
+		t.Fatalf("到期用户应 403，实际 %d", rec2.Code)
+	}
+}

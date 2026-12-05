@@ -6,7 +6,7 @@
 ## Critical
 
 - **C1 已修复**：主管理接口统一鉴权。`/`、`/admin`、`/archive` 页面与 `/api/config`、`/api/libraries*`、`/api/generate`、`/api/sync/all`、`/api/dedup/*`、`/api/orphan/*`、`/api/pan/*`、`/api/task/*`、`/api/mode`、`/api/backup`、`/api/restore/upload`、`/api/archive/jobs*` 全部挂现有 `adminAuth`（Basic，用户名 `admin`，密码来自 `ADMIN_PASSWORD` 或 `data/admin_password.txt`）。管理页面使用根路径 SPA；旧 `/admin`、`/archive` 在鉴权后分别重定向到 `/#/invites`、`/#/archive`，SPA 同源 fetch 自动带凭据。`GET /api/config` 不再回明文密码，只回 `pan_password_set` 是否已设置；前端密码框留空保存表示不修改。`config.json` 落盘时也剥离 `pan_password`（旧密码先迁移到 `settings.yaml` 再剥离，不丢失）。邀请页 `/invite` 与 verify/claim 保持公开（设计如此，另有限流）。
-- **C2 已修复**：`/play` 统一要求 HMAC 签名，无签名/伪造/过期一律 403。项目账号链接签名绑定 `file_id+etag+size+filename+过期时间`，复用邀请模块 master key；STRM 生成三处（生成/同步/归档）都改走带签名的 `makePlayURL`，保持播放可用。签名有效期默认 365 天，`PLAY_LINK_TTL_HOURS` 可调，过期重新生成 STRM 刷新。带 `u` 的邀请用户链接沿用原签名方案。旧格式 `/play/{lib_id}/{idx}` 同样要求签名——**旧的无签名 STRM 会被拒绝，需重新生成**（Emby 反代路径解析 STRM 内的 etag，不受签名过期影响）。
+- **C2 已修复**：`/play` 统一要求 HMAC 签名，无签名/伪造/过期一律 403。项目账号链接签名绑定 `file_id+etag+size+filename+过期时间`，复用邀请模块 master key；STRM 生成三处（生成/同步/归档）都改走带签名的 `makePlayURL`，保持播放可用。签名有效期默认 365 天，`PLAY_LINK_TTL_HOURS` 可调，过期重新生成 STRM 刷新。带 `u` 的邀请用户链接沿用原签名方案。旧的无签名 STRM（含旧格式 `/play/{lib_id}/{idx}`）**不用重新生成**：经 Emby 反代播放时反代已识别用户，从 STRM 内容/库文件取 etag 用该用户自己账号解析；直连管理端口的无签名 `/play` 请求仍一律 403，不重开未授权借项目账号的洞。
 
 ## High
 

@@ -59,8 +59,8 @@ func (a *App) verifyProjectPlaySignature(r *http.Request, fileID, etag string, s
 	return a.invites.VerifySign(sig, "play", fileID, etag, strconv.FormatInt(size, 10), filename, expStr)
 }
 
-// verifyLegacyPlaySignature 旧格式 /play/{lib_id}/{idx} 同样要求签名（C2）。
-// 旧 STRM 无签名会被拒绝，需重新生成（新格式带签名）。
+// verifyLegacyPlaySignature 直连管理端口的旧格式 /play/{lib_id}/{idx} 仍要求签名（C2）。
+// 旧无签名 STRM 经 Emby 反代播放不用重新生成：反代识别用户后查库解析，见 proxy.go。
 func (a *App) verifyLegacyPlaySignature(r *http.Request, libID, idx string) bool {
 	expStr := r.URL.Query().Get("e")
 	sig := r.URL.Query().Get("s")

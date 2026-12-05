@@ -111,7 +111,7 @@ docker compose up -d
 | `ADMIN_PASSWORD` | 管理员密码；不填则首次启动随机生成到 `data/admin_password.txt`。管理页与全部管理接口都要用它登录（用户名 `admin`） |
 | `TRUSTED_PROXIES` | 可信反代 IP/CIDR（逗号分隔）；只有直连对端在名单内才信任 `X-Forwarded-For`，默认不信任 |
 | `CORS_ALLOWED_ORIGINS` | 允许跨域的完整 Origin（逗号分隔）；默认仅同源，跨站写请求会被拒绝 |
-| `PLAY_LINK_TTL_HOURS` | STRM 播放链接签名有效期（小时），默认 365 天；`/play` 无签名一律拒绝，旧 STRM 需重新生成 |
+| `PLAY_LINK_TTL_HOURS` | STRM 播放链接签名有效期（小时），默认 365 天；直连 `/play` 无签名一律拒绝；旧无签名 STRM 经 Emby 反代播放不用重新生成 |
 | `UPSTREAM_HOST_ALLOWLIST` | 123 直链 CDN 域名后缀追加白名单（逗号分隔）；默认只允许 `123pan.com`/`123pan.cn` 的 https 链接 |
 
 安全说明：邀请码到期/撤销后立即停播且不会回退项目账号；`PROXY_FALLBACK_GLOBAL` 默认关闭。主程序以非 root（uid 10001）运行；容器启动时 entrypoint 会先把已有 root 属主的 `/data`、`/strm` 自动修正为该用户属主再降权，升级无需手动 `chown`。
