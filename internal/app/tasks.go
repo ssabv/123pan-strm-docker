@@ -42,6 +42,17 @@ type App struct {
 	proxyLn      net.Listener
 	proxyPort    string
 	proxyHandler *proxySwapHandler
+
+	// resolvePlayURL 项目账号直链解析（测试可注入，nil 时走真实解析）
+	resolvePlayURL func(name, etag string, size int64, fastMode bool) string
+}
+
+// resolveProjectPlayURL 解析项目账号播放直链
+func (a *App) resolveProjectPlayURL(name, etag string, size int64, fastMode bool) string {
+	if a.resolvePlayURL != nil {
+		return a.resolvePlayURL(name, etag, size, fastMode)
+	}
+	return a.getFileURLWithEtagCandidates(name, etag, size, fastMode)
 }
 
 func NewApp(cfg *Config) *App {

@@ -2020,10 +2020,6 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
           <label class="form-label" for="proxyPrefetchTtl">预提取缓存有效期（小时）</label>
           <input type="number" class="vp-input" id="proxyPrefetchTtl" min="1" max="720" placeholder="2">
         </div>
-        <div class="form-group">
-          <label class="form-label" for="proxyLinkTtl">播放链接有效期（小时）</label>
-          <input type="number" class="vp-input" id="proxyLinkTtl" min="1" max="8760" placeholder="12">
-        </div>
         <p style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">保存后立即生效（启停、换端口、换 Emby 地址都不用重启）；界面保存的设置优先于同名环境变量。</p>
         <button class="vp-btn success" onclick="saveProxyCfg()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
@@ -2786,7 +2782,6 @@ function fillProxyCfg(c) {
   document.getElementById('proxyFallback').checked = !!c.proxy_fallback_global;
   document.getElementById('proxyPrefetch').checked = !!c.proxy_prefetch_enable;
   document.getElementById('proxyPrefetchTtl').value = c.proxy_prefetch_ttl_hours || 2;
-  document.getElementById('proxyLinkTtl').value = c.proxy_link_ttl_hours || 12;
   document.getElementById('proxyStatus').textContent = c.proxy_running
     ? ('● 反代运行中，端口 ' + c.proxy_running_port)
     : '○ 反代未运行';
@@ -2807,8 +2802,7 @@ async function saveProxyCfg() {
         proxy_block_ua: document.getElementById('proxyBlockUa').value,
         proxy_fallback_global: document.getElementById('proxyFallback').checked,
         proxy_prefetch_enable: document.getElementById('proxyPrefetch').checked,
-        proxy_prefetch_ttl_hours: parseInt(document.getElementById('proxyPrefetchTtl').value, 10) || 0,
-        proxy_link_ttl_hours: parseInt(document.getElementById('proxyLinkTtl').value, 10) || 0
+        proxy_prefetch_ttl_hours: parseInt(document.getElementById('proxyPrefetchTtl').value, 10) || 0
       })
     });
     log('✓ 反代设置已保存并生效');

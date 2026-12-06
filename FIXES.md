@@ -6,7 +6,7 @@
 ## Critical
 
 - **C1 已修复**：主管理接口统一鉴权。`/`、`/admin`、`/archive` 页面与 `/api/config`、`/api/libraries*`、`/api/generate`、`/api/sync/all`、`/api/dedup/*`、`/api/orphan/*`、`/api/pan/*`、`/api/task/*`、`/api/mode`、`/api/backup`、`/api/restore/upload`、`/api/archive/jobs*` 全部挂现有 `adminAuth`（Basic，用户名 `admin`，密码来自 `ADMIN_PASSWORD` 或 `data/admin_password.txt`）。管理页面使用根路径 SPA；旧 `/admin`、`/archive` 在鉴权后分别重定向到 `/#/invites`、`/#/archive`，SPA 同源 fetch 自动带凭据。`GET /api/config` 不再回明文密码，只回 `pan_password_set` 是否已设置；前端密码框留空保存表示不修改。`config.json` 落盘时也剥离 `pan_password`（旧密码先迁移到 `settings.yaml` 再剥离，不丢失）。邀请页 `/invite` 与 verify/claim 保持公开（设计如此，另有限流）。
-- **C2 已修复**：`/play` 统一要求 HMAC 签名，无签名/伪造/过期一律 403。项目账号链接签名绑定 `file_id+etag+size+filename+过期时间`，复用邀请模块 master key；STRM 生成三处（生成/同步/归档）都改走带签名的 `makePlayURL`，保持播放可用。签名有效期默认 365 天，`PLAY_LINK_TTL_HOURS` 可调，过期重新生成 STRM 刷新。带 `u` 的邀请用户链接沿用原签名方案。旧的无签名 STRM（含旧格式 `/play/{lib_id}/{idx}`）**不用重新生成**：经 Emby 反代播放时反代已识别用户，从 STRM 内容/库文件取 etag 用该用户自己账号解析；直连管理端口的无签名 `/play` 请求仍一律 403，不重开未授权借项目账号的洞。
+- **C2 已按用户决定回退**：STRM 去掉签名，新生成为旧无签名格式、永不过期，`/play` 无签名直连可播（老用户不开反代也行）；已有带签名 STRM 忽略 `e/s` 参数继续兼容播放。带 `u` 的邀请用户链接与反代 uid 签名不变（邀请逻辑、到期拒绝、本地/外部仅管理员均不变）。UI「播放链接有效期」已移除，旧 `PLAY_LINK_TTL_HOURS`/`PROXY_LINK_TTL_HOURS` 配置忽略、不再生效。
 
 ## High
 
@@ -30,13 +30,12 @@
 
 - **L1 已修复**：邀请码/邀请 ID/reservation token 的 `crypto/rand` 失败直接报错，不再退化为时间种子。
 - **L2 已修复（保留领域错误）**：接口对外错误统一模糊化（请求格式错误/保存失败/直链解析失败等），细节只记服务端日志。保留用户可理解的领域提示（邀请码无效/到期/已使用、用户名格式等）；任务结果里的路径类错误只对已鉴权的管理员可见。
-- **L3 已修复（Emby 镜像除外）**：Dockerfile 改非 root 运行（uid/gid 10001，构建镜像固定 `golang:1.25.6-alpine`）；compose 主镜像为 `ssabc/123pan-strm-docker:beta`（保留 `build: .` 可本地构建），不再用 `latest`；占位 `EMBY_API_KEY`/`ADMIN_PASSWORD` 已注释为示例，照抄不生效。`deploy/docker-compose.example.yml` 里的 Emby 镜像仍为 `latest`——上游可用 tag 未核实，不敢臆造固定版本，部署时请自行固定。**升级注意**：容器以 root 启动，entrypoint 先把已有 root 属主的 `/data`、`/strm` 修正为 app（10001）属主再用 su-exec 降权运行，无需手动 `chown`。
+- **L3 已修复（Emby 镜像除外）**：Dockerfile 改非 root 运行（uid/gid 10001，构建镜像固定 `golang:1.25.6-alpine`）；compose 主镜像改为本地构建固定 tag `123pan-strm-ttd:fixed-1`，不再用 `latest`。`deploy/docker-compose.example.yml` 里的 Emby 镜像仍为 `latest`——上游可用 tag 未核实，不敢臆造固定版本，部署时请自行固定。**升级注意**：已有 root 属主的数据卷需先 `chown -R 10001:10001` 数据/STRM 目录，否则非 root 进程写不进去。
 - **L4 已修复**：`settings.yaml` 顶部与相关字段加注释，强调占位密码/API Key 必须修改、不要把真实密钥进仓库、密码文件权限 0600。
 
 ## 残留/注意事项
 
-- STRM 文件仍为 0644（Emby 等其它用户需要读），里面含带签名的播放链接与 etag，请把 STRM 目录当敏感目录管理，不要公开分享。
-- 播放签名默认 365 天过期；直连播放的 STRM 过期后重新生成即可。签名密钥在 `data/invites/master.key`，丢失/更换会使已有签名链接全部失效。
+- STRM 文件仍为 0644（Emby 等其它用户需要读），里面含无签名播放链接与 etag，请把 STRM 目录当敏感目录管理，不要公开分享；管理端口不要开放公网。
 - 上游直链白名单默认只认 123pan 域名；若实际 CDN 域名不同，播放会报直链校验失败，按日志提示把域名后缀加到 `UPSTREAM_HOST_ALLOWLIST`。
 - 未连接真实账号验证播放/归档全流程（按任务要求）；功能可用性由单元/回归测试与代码路径核查保证。
 
@@ -55,7 +54,7 @@
 
 ## 新增功能（UI 配置反代设置）
 
-- SPA「反代设置」页面保留「Emby 反代设置」卡片，可在 UI 配置：启用反代、反代端口、Emby 地址、Emby API Key（不回明文，留空=不修改）、反代公网地址、STRM 路径映射、屏蔽客户端 UA、未绑定用户回退项目账号、预提取开关/缓存有效期、播放链接有效期，并显示反代运行状态/端口。
+- SPA「反代设置」页面保留「Emby 反代设置」卡片，可在 UI 配置：启用反代、反代端口、Emby 地址、Emby API Key（不回明文，留空=不修改）、反代公网地址、STRM 路径映射、屏蔽客户端 UA、未绑定用户回退项目账号、预提取开关/缓存有效期，并显示反代运行状态/端口。
 - 走现有鉴权管理 API（`GET/POST /api/config`，管理员 Basic 鉴权），保存写入 settings.yaml（0600 原子写）。
 - **全部热生效，不用重启**：启停、换端口、换 Emby 地址/Key、屏蔽 UA、预提取等保存后立即应用（同端口原子换反代实例，换端口先绑新端口成功再停旧的）。
 - 界面保存过的设置优先于同名环境变量（settings.yaml 里以 `_UI_OVERRIDES` 记录），避免 Docker env 配了之后 UI 改了不生效；没在 UI 保存过的仍以环境变量为准。
