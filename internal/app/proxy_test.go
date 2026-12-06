@@ -328,16 +328,28 @@ func fakeEmbyMedia(t *testing.T, itemPath, sourcePath string) *httptest.Server {
 		}
 		json.NewEncoder(w).Encode(map[string]any{"Id": "u1", "Name": "bob"})
 	})
+	protocol := "File"
+	if strings.HasPrefix(sourcePath, "http://") || strings.HasPrefix(sourcePath, "https://") {
+		protocol = "Http"
+	}
 	mux.HandleFunc("/Items", func(w http.ResponseWriter, r *http.Request) {
+		// 真实 Emby 形态（MediaWarp 依赖）：条目 Path 是 .strm 文件路径，
+		// MediaSources[].Path 是 STRM 内容 URL、Protocol=Http。
 		json.NewEncoder(w).Encode(map[string]any{"Items": []any{
-			map[string]any{"Id": r.URL.Query().Get("Ids"), "Path": itemPath},
+			map[string]any{"Id": r.URL.Query().Get("Ids"), "Path": itemPath,
+				"MediaSources": []any{map[string]any{
+					"Id": "mediasource_31", "Path": sourcePath, "Protocol": protocol, "Container": "strm",
+				}}},
 		}})
 	})
 	mux.HandleFunc("/Items/item1/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
 			"MediaSources": []any{map[string]any{
-				"Id": "ms1", "ItemId": "item1", "Name": "movie",
+				"Id": "mediasource_31", "ItemId": "item1", "Name": "movie",
 				"Path":                sourcePath,
+				"Protocol":            protocol,
+				"IsRemote":            protocol == "Http",
+				"DirectStreamUrl":     "/videos/item1/stream?MediaSourceId=mediasource_31&Static=true&api_key=usertoken",
 				"SupportsDirectPlay":  true,
 				"SupportsTranscoding": true,
 				"TranscodingUrl":      "/videos/item1/master.m3u8",
@@ -498,26 +510,35 @@ func TestProjectStrmUnaffectedByAdminOnlyRule(t *testing.T) {
 	}
 }
 
-// 外部 STRM 内容指向本机/内网时，管理员 stream 也不 302（防内网地址）。
-func TestExternalStrmInternalURLRejected(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "strm"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	internal := "http://127.0.0.1:5244/d/movie.mkv"
-	if err := os.WriteFile(filepath.Join(dir, "strm", "movie.strm"), []byte(internal), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	srv := fakeEmbyMedia(t, "/media/strm/movie.strm", internal)
+// 外部 STRM 指向局域网 Alist 时管理员照 MediaWarp 直接 302（不拦内网），
+// 邀请用户仍拒绝。且全程不读本机 .strm 文件、不需要路径映射：
+// 条目路径在别的容器里、本机不存在，靠 Emby MediaSources 内容 URL 分类。
+func TestExternalStrmNoPathMapRealEmbyShape(t *testing.T) {
+	lan := "http://192.168.1.10:5244/d/movie.mkv"
+	srv := fakeEmbyMedia(t, "/other-container/strm/movie.strm", lan)
 	defer srv.Close()
 	p := newTestProxy(t, srv.URL)
-	p.opt.PathMaps = [][2]string{{"/media/strm", filepath.Join(dir, "strm")}}
+	p.opt.PathMaps = nil // 无映射、本机无此文件：旧逻辑分类 unknown 走中转
+
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, streamReq(p))
-	if rec.Code != http.StatusForbidden || rec.Header().Get("Location") == internal {
-		t.Fatalf("内网外部直链应 403，实际 %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != lan {
+		t.Fatalf("管理员外部 STRM 应 302 到内容 URL，实际 %d loc=%q", rec.Code, rec.Header().Get("Location"))
 	}
-	if kind, content := p.classifyPath("/media/strm/movie.strm"); kind != mediaExternalHTTP || content != internal {
-		t.Fatalf("分类应保留外部内容 URL，实际 kind=%v content=%q", kind, content)
+	req := httptest.NewRequest(http.MethodPost, "/Items/item1/PlaybackInfo", nil)
+	req.Header.Set("X-Emby-Token", "usertoken")
+	rec = httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != 200 || !strings.Contains(body, "DirectStreamUrl") ||
+		strings.Contains(body, "TranscodingUrl") || strings.Contains(body, lan) {
+		t.Fatalf("管理员外部 STRM PlaybackInfo 应强制直链改写，实际 %d: %s", rec.Code, body)
+	}
+
+	bindInviteU1(t, p)
+	rec = httptest.NewRecorder()
+	p.ServeHTTP(rec, streamReq(p))
+	if rec.Code != http.StatusForbidden || strings.Contains(rec.Header().Get("Location"), lan) {
+		t.Fatalf("邀请用户外部 STRM 应 403 且不泄露，实际 %d", rec.Code)
 	}
 }

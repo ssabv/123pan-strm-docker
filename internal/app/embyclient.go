@@ -204,6 +204,46 @@ func (e *EmbyClient) ItemPath(itemID string) (string, error) {
 	return "", errors.New("Emby 未返回媒体源路径")
 }
 
+// EmbyMediaSource Emby 已解析的媒体来源：.strm 条目的 Path 是 STRM 内容 URL、
+// Protocol 为 Http（照 MediaWarp handler/emby.go 的用法，不读本机 .strm 文件）。
+type EmbyMediaSource struct {
+	ID        string `json:"Id"`
+	Path      string `json:"Path"`
+	Protocol  string `json:"Protocol"`
+	Container string `json:"Container"`
+}
+
+type EmbyItemMedia struct {
+	ID           string            `json:"Id"`
+	Path         string            `json:"Path"`
+	MediaSources []EmbyMediaSource `json:"MediaSources"`
+}
+
+// ItemMedia 照 MediaWarp ItemsServiceQueryItem：Fields=Path,MediaSources 查条目，
+// 拿到 .strm 文件路径与 Emby 解析出的内容 URL，无需本机路径映射/读文件。
+func (e *EmbyClient) ItemMedia(itemID string) (*EmbyItemMedia, error) {
+	var res struct {
+		Items []EmbyItemMedia `json:"Items"`
+	}
+	q := url.Values{}
+	q.Set("Ids", itemID)
+	q.Set("Limit", "1")
+	q.Set("Fields", "Path,MediaSources")
+	q.Set("Recursive", "true")
+	if _, err := e.do(http.MethodGet, "/Items", q, nil, "", &res); err != nil {
+		return nil, err
+	}
+	for i := range res.Items {
+		if res.Items[i].ID == itemID {
+			return &res.Items[i], nil
+		}
+	}
+	if len(res.Items) > 0 {
+		return &res.Items[0], nil
+	}
+	return nil, errors.New("Emby 未返回媒体条目")
+}
+
 // Authenticate 校验用户名密码（开户后自检，确保用户真的能登录）
 func (e *EmbyClient) Authenticate(username, password string) (*EmbyUser, error) {
 	var res struct {
