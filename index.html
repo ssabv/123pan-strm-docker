@@ -2685,7 +2685,7 @@ async function cfSelect(fid) {
     await api('/api/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ cache_folder_id: fid, cache_folder_name: name })
+      body: JSON.stringify({ cache_folder_id: Number(fid) || 0, cache_folder_name: name })
     });
     closeCf();
     loadCfg();

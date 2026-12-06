@@ -1,6 +1,11 @@
 package app
 
-import "regexp"
+import (
+	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
+)
 
 var VIDEO_EXTS = map[string]bool{
 	".mp4": true, ".mkv": true, ".ts": true, ".m2ts": true,
@@ -70,14 +75,46 @@ type GenReq struct {
 	IncludeSubtitles bool   `json:"include_subtitles"`
 }
 
+// flexInt64 兼容 JSON 数字与数字字符串（前端目录选择器传的 fileId 是字符串）。
+type flexInt64 int64
+
+func (f *flexInt64) UnmarshalJSON(b []byte) error {
+	s := strings.TrimSpace(string(b))
+	if s == "null" {
+		return nil
+	}
+	if len(s) >= 2 && s[0] == '"' {
+		var str string
+		if err := json.Unmarshal(b, &str); err != nil {
+			return err
+		}
+		s = strings.TrimSpace(str)
+		if s == "" {
+			*f = 0
+			return nil
+		}
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		// 容忍 123.0 这类浮点写法
+		fl, ferr := strconv.ParseFloat(s, 64)
+		if ferr != nil {
+			return err
+		}
+		n = int64(fl)
+	}
+	*f = flexInt64(n)
+	return nil
+}
+
 type ConfigReq struct {
-	OutputDir        string `json:"output_dir"`
-	ServerBase       string `json:"server_base"`
-	IncludeSubtitles bool   `json:"include_subtitles"`
-	PanUsername      string `json:"pan_username"`
-	PanPassword      string `json:"pan_password"`
-	CacheFolderID    *int64 `json:"cache_folder_id"`
-	CacheFolderName  string `json:"cache_folder_name"`
+	OutputDir        string     `json:"output_dir"`
+	ServerBase       string     `json:"server_base"`
+	IncludeSubtitles bool       `json:"include_subtitles"`
+	PanUsername      string     `json:"pan_username"`
+	PanPassword      string     `json:"pan_password"`
+	CacheFolderID    *flexInt64 `json:"cache_folder_id"`
+	CacheFolderName  string     `json:"cache_folder_name"`
 
 	// Emby 反代设置（指针区分未传/传空；EmbyAPIKey 留空=不修改）
 	ProxyEnable         *bool   `json:"proxy_enable"`

@@ -267,7 +267,7 @@ func (a *App) handleConfig(w http.ResponseWriter, r *http.Request) {
 			c["pan_password"] = req.PanPassword
 		}
 		if req.CacheFolderID != nil {
-			c["cache_folder_id"] = *req.CacheFolderID
+			c["cache_folder_id"] = int64(*req.CacheFolderID)
 			if req.CacheFolderName != "" {
 				c["cache_folder_name"] = req.CacheFolderName
 			} else if *req.CacheFolderID == 0 {
