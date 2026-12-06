@@ -542,3 +542,101 @@ func TestExternalStrmNoPathMapRealEmbyShape(t *testing.T) {
 		t.Fatalf("邀请用户外部 STRM 应 403 且不泄露，实际 %d", rec.Code)
 	}
 }
+
+// 回归：同设备登录管理员+邀请用户两个账号、无 UserId 提示时，
+// 外部 STRM 不能认反——管理员直链可播、邀请用户拒绝。
+// 旧逻辑按 DeviceId 取 /Sessions 第一个会话，两人会被认反；
+// 邀请绑定记录存带连字符大写 Guid，也必须能匹配识别出的 ID。
+func TestExternalStrmAdminVsInvitedSameDevice(t *testing.T) {
+	const adminGUID = "11111111111111111111111111111111"
+	const inviteGUID = "22222222222222222222222222222222"
+	extURL := "https://other.example.com/movie.mkv"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/Users/Me", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(500)
+		w.Write([]byte("Unrecognized Guid format."))
+	})
+	mux.HandleFunc("/Sessions", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Emby-Token") == "k" { // API Key：带 AccessToken，邀请会话在前、同设备
+			json.NewEncoder(w).Encode([]map[string]any{
+				{"UserId": inviteGUID, "DeviceId": "dev1", "AccessToken": "invitetoken"},
+				{"UserId": adminGUID, "DeviceId": "dev1", "AccessToken": "admintoken"},
+			})
+			return
+		}
+		json.NewEncoder(w).Encode([]map[string]any{
+			{"UserId": inviteGUID, "DeviceId": "dev1"},
+			{"UserId": adminGUID, "DeviceId": "dev1"},
+		})
+	})
+	mux.HandleFunc("/Items", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"Items": []any{
+			map[string]any{"Id": "item1", "Path": "/other/strm/movie.strm",
+				"MediaSources": []any{map[string]any{
+					"Id": "mediasource_31", "Path": extURL, "Protocol": "Http", "Container": "strm",
+				}}},
+		}})
+	})
+	mux.HandleFunc("/Items/item1/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"MediaSources": []any{map[string]any{
+				"Id": "mediasource_31", "ItemId": "item1", "Path": extURL, "Protocol": "Http",
+				"SupportsTranscoding": true, "TranscodingUrl": "/videos/item1/master.m3u8",
+			}},
+		})
+	})
+	mux.HandleFunc("/videos/", func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("emby-upstream")) })
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	p := newTestProxy(t, srv.URL)
+	p.opt.PathMaps = nil
+
+	// 绑定邀请用户，记录里存带连字符大写 Guid
+	codes, _ := p.app.invites.CreateInvites(1, 0, "")
+	inv, token, _ := p.app.invites.Reserve(codes[0]["code"].(string))
+	if err := p.app.invites.Finalize(inv.ID, token, "22222222-2222-2222-2222-222222222222", "bob", "pan", "sec", 0); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, c := range []struct {
+		name, tok, uid string
+		admin          bool
+	}{
+		{"管理员", "admintoken", adminGUID, true},
+		{"邀请用户", "invitetoken", inviteGUID, false},
+	} {
+		// 身份识别：同 DeviceId、无 UserId 提示
+		req := httptest.NewRequest(http.MethodGet, "/Videos/item1/stream?api_key="+c.tok, nil)
+		req.Header.Set("X-Emby-Authorization", `MediaBrowser DeviceId="dev1", Token="`+c.tok+`"`)
+		if uid, _ := p.identity(req); uid != c.uid {
+			t.Fatalf("%s 身份识别认反: %q", c.name, uid)
+		}
+		// PlaybackInfo
+		req = httptest.NewRequest(http.MethodPost, "/Items/item1/PlaybackInfo?api_key="+c.tok, nil)
+		req.Header.Set("X-Emby-Authorization", `MediaBrowser DeviceId="dev1", Token="`+c.tok+`"`)
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, req)
+		if c.admin {
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), "u="+adminGUID) ||
+				strings.Contains(rec.Body.String(), extURL) {
+				t.Fatalf("管理员 PlaybackInfo 应改写直链，实际 %d: %s", rec.Code, rec.Body.String())
+			}
+		} else if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), extURL) {
+			t.Fatalf("邀请用户 PlaybackInfo 应 403 且不泄露，实际 %d: %s", rec.Code, rec.Body.String())
+		}
+		// stream（签名 u=本人）
+		exp := time.Now().Add(time.Hour).Unix()
+		sig := p.app.invites.Sign(c.uid, "item1", strconv.FormatInt(exp, 10))
+		req = httptest.NewRequest(http.MethodGet,
+			"/videos/item1/stream?MediaSourceId=mediasource_31&u="+c.uid+"&e="+strconv.FormatInt(exp, 10)+"&s="+sig, nil)
+		rec = httptest.NewRecorder()
+		p.ServeHTTP(rec, req)
+		if c.admin {
+			if rec.Code != http.StatusFound || rec.Header().Get("Location") != extURL {
+				t.Fatalf("管理员外部 STRM 应 302 直链，实际 %d loc=%q", rec.Code, rec.Header().Get("Location"))
+			}
+		} else if rec.Code != http.StatusForbidden || strings.Contains(rec.Header().Get("Location"), extURL) {
+			t.Fatalf("邀请用户外部 STRM 应 403，实际 %d", rec.Code)
+		}
+	}
+}

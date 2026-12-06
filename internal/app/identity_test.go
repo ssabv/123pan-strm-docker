@@ -36,8 +36,8 @@ func realEmby(t *testing.T) *httptest.Server {
 			return
 		}
 		json.NewEncoder(w).Encode([]map[string]any{
-			{"UserId": testGUID, "DeviceId": "dev1"},
-			{"UserId": otherGUID, "DeviceId": "dev2"},
+			{"UserId": otherGUID, "DeviceId": "dev1"},
+			{"UserId": testGUID, "DeviceId": "dev1", "AccessToken": "usertoken"},
 		})
 	})
 	mux.HandleFunc("/Items/item1/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
@@ -72,7 +72,7 @@ func TestIdentityEmbyNoUsersMe(t *testing.T) {
 		t.Fatalf("Authorization 识别失败: %q", uid)
 	}
 
-	// 只有 token + DeviceId，走 Sessions 匹配
+	// 只有 token + DeviceId：同设备有他人会话在前，也必须按 AccessToken 认对人
 	req = httptest.NewRequest(http.MethodGet, "/Videos/item1/stream?api_key=usertoken", nil)
 	req.Header.Set("X-Emby-Authorization", `MediaBrowser DeviceId="dev1", Token="usertoken"`)
 	if uid, _ := p.identity(req); uid != testGUID {

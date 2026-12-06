@@ -42,6 +42,18 @@ var (
 	errInviteNotClaimed = errors.New("邀请码尚未完成注册")
 )
 
+// normalizeEmbyUserID 归一 Emby 用户 ID 格式：不同接口返回的 Guid 可能
+// 带/不带连字符、大小写不同。绑定记录与播放识别若格式不一致，邀请
+// 用户会查不到绑定、被误判管理员放行外部 STRM，必须归一后比较。
+func normalizeEmbyUserID(id string) string {
+	return strings.ToLower(strings.ReplaceAll(strings.TrimSpace(id), "-", ""))
+}
+
+func sameEmbyUserID(a, b string) bool {
+	na, nb := normalizeEmbyUserID(a), normalizeEmbyUserID(b)
+	return na != "" && na == nb
+}
+
 // Invite 一条邀请码的完整生命周期数据。网盘密码只保存密文。
 type Invite struct {
 	ID        string `json:"id"`
@@ -404,7 +416,7 @@ func (s *InviteStore) Finalize(id, token, embyUserID, embyUsername, panUsername,
 	}
 	// 同一个 Emby 账号只能绑定一条有效邀请
 	for _, other := range s.invites {
-		if other.ID != id && other.EmbyUserID == embyUserID &&
+		if other.ID != id && sameEmbyUserID(other.EmbyUserID, embyUserID) &&
 			(other.Status == inviteClaimed || other.Status == inviteRegistering) {
 			return errors.New("该 Emby 用户已绑定邀请码账户")
 		}
@@ -450,7 +462,7 @@ func (s *InviteStore) ByEmbyUser(embyUserID string) (*Invite, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	for _, inv := range s.invites {
-		if inv.EmbyUserID == embyUserID && inv.Status == inviteClaimed {
+		if sameEmbyUserID(inv.EmbyUserID, embyUserID) && inv.Status == inviteClaimed {
 			cp := *inv
 			return &cp, true
 		}
@@ -467,7 +479,7 @@ func (s *InviteStore) ActiveByEmbyUser(embyUserID string) (*Invite, error) {
 	now := time.Now().Unix()
 	boundButInactive := false
 	for _, inv := range s.invites {
-		if embyUserID == "" || inv.EmbyUserID != embyUserID {
+		if embyUserID == "" || !sameEmbyUserID(inv.EmbyUserID, embyUserID) {
 			continue
 		}
 		if inv.Status == inviteClaimed && !inv.expired(now) {
@@ -498,7 +510,7 @@ func (s *InviteStore) CreateClaimed(days int, note, embyUserID, embyUsername, pa
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, other := range s.invites {
-		if other.EmbyUserID == embyUserID && other.Status == inviteClaimed {
+		if sameEmbyUserID(other.EmbyUserID, embyUserID) && other.Status == inviteClaimed {
 			return nil, errors.New("该 Emby 用户已绑定账户")
 		}
 		if strings.EqualFold(other.EmbyUsername, embyUsername) && other.Status == inviteClaimed {
