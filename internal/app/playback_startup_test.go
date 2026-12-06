@@ -121,18 +121,18 @@ func TestIdentityCache(t *testing.T) {
 		t.Fatalf("60 秒内应命中身份缓存不再查 Sessions，实际 %d 次", n)
 	}
 	// key 只存哈希，不存 token 原文
-	for k := range p.identCache.entries {
+	for k := range p.identCache {
 		if strings.Contains(k, "usertoken") {
 			t.Fatal("身份缓存 key 不应含 token 原文")
 		}
 	}
 	// 过期后重查
-	p.identCache.mu.Lock()
-	for k, e := range p.identCache.entries {
+	p.identMu.Lock()
+	for k, e := range p.identCache {
 		e.exp = time.Now().Add(-time.Second)
-		p.identCache.entries[k] = e
+		p.identCache[k] = e
 	}
-	p.identCache.mu.Unlock()
+	p.identMu.Unlock()
 	if uid, _ := p.identity(mkReq("usertoken")); uid != testGUID {
 		t.Fatalf("过期后识别失败: %q", uid)
 	}
