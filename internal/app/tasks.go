@@ -16,12 +16,13 @@ import (
 )
 
 type App struct {
-	cfg         *Config
-	tasks       map[string]*TaskState
-	mu          sync.Mutex
-	cron        *cron.Cron
-	cronMu      sync.Mutex
-	cronEntries map[string]cron.EntryID
+	cfg           *Config
+	tasks         map[string]*TaskState
+	mu            sync.Mutex
+	cron          *cron.Cron
+	cronMu        sync.Mutex
+	cronEntries   map[string]cron.EntryID
+	archiveSTRMMu sync.Mutex
 
 	// 限流器（按 App 实例隔离，避免全局状态串扰，H5）
 	limitersOnce  sync.Once

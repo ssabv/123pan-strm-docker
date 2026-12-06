@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -735,6 +736,8 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	copyHeaders(upReq.Header, r.Header)
+	// Let the Go transport negotiate and decode gzip before inspecting the JSON.
+	upReq.Header.Del("Accept-Encoding")
 	upReq.Host = p.up.Host
 
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(upReq)
@@ -1255,41 +1258,30 @@ func (p *EmbyProxy) classifyItem(itemID string) (mediaKind, string) {
 	return p.classifyItemSource(itemID, "")
 }
 
-// classifyItemSource 照 MediaWarp VideosHandler 分类：查 Emby 条目
-// （Fields=Path,MediaSources），条目 Path 是 .strm 且来源 Protocol=Http 时，
-// 来源 Path 就是 STRM 内容 URL，直接按内容分类——不读本机 .strm 文件、
-// 不依赖 STRM_PATH_MAP（外部 STRM 不在本机卷里时旧逻辑读不到文件、
-// 分类 unknown，管理员被透传 Emby 走中转，这就是上一版没生效的根因）。
-// Emby 没给 MediaSources 时才回退读本机文件。
+// 有版本信息时使用来源自己的 URL 或 STRM 文件路径，避免切回默认版本。
 func (p *EmbyProxy) classifyItemSource(itemID, msID string) (mediaKind, string) {
 	item, err := p.client.ItemMedia(itemID)
 	if err != nil {
 		log.Printf("[播放] 查询条目媒体源失败 item=%s: %v", itemID, err)
 		return mediaUnknown, ""
 	}
-	if !strings.HasSuffix(strings.ToLower(item.Path), ".strm") {
-		log.Printf("[播放] 媒体分类 item=%s 分类=%s 依据=条目路径非STRM", itemID, mediaAdminOnly)
-		return mediaAdminOnly, "" // 本地文件，MediaWarp 同样透传 Emby
-	}
-	var picked *EmbyMediaSource
-	for i := range item.MediaSources {
-		ms := &item.MediaSources[i]
-		if msID != "" && strings.EqualFold(ms.ID, msID) {
-			picked = ms
-			break
+	sources := item.MediaSources
+	if len(sources) == 1 {
+		// 单来源的旧条目有时只在条目路径里提供可读的 STRM。
+		if kind, content := p.classifyPath(sources[0].Path); content != "" || strings.TrimSpace(item.Path) == "" {
+			return kind, content
 		}
-		if picked == nil && ms.Path != "" {
-			picked = ms
+	} else if len(sources) > 1 {
+		for _, source := range sources {
+			if (msID == "" && strings.TrimSpace(source.Path) != "") ||
+				(msID != "" && strings.EqualFold(source.ID, msID)) {
+				return p.classifyPath(source.Path)
+			}
 		}
-	}
-	if picked != nil && (strings.EqualFold(picked.Protocol, "Http") ||
-		strings.HasPrefix(picked.Path, "http://") || strings.HasPrefix(picked.Path, "https://")) {
-		if kind := p.classifyContent(picked.Path); kind == mediaProject || kind == mediaExternalHTTP {
-			log.Printf("[播放] 媒体分类 item=%s 分类=%s 依据=Emby媒体源 内容主机=%s", itemID, kind, urlHostOnly(picked.Path))
-			return kind, strings.TrimSpace(picked.Path)
+		if msID != "" {
+			return mediaUnknown, ""
 		}
 	}
-	// 回退：读本机 .strm 文件（配置了路径映射时）
 	return p.classifyPath(item.Path)
 }
 
@@ -1301,23 +1293,20 @@ type classifiedSource struct {
 // classifyItemAllSources 多版本：逐个 MediaSource 分类，详情预提取全覆盖。
 func (p *EmbyProxy) classifyItemAllSources(itemID string) []classifiedSource {
 	item, err := p.client.ItemMedia(itemID)
-	if err != nil || !strings.HasSuffix(strings.ToLower(item.Path), ".strm") {
-		kind, content := p.classifyItem(itemID)
-		return []classifiedSource{{kind, content}}
+	if err != nil {
+		log.Printf("[播放] 查询条目媒体源失败 item=%s: %v", itemID, err)
+		return nil
 	}
 	var out []classifiedSource
-	seen := map[string]bool{}
-	for i := range item.MediaSources {
-		ms := &item.MediaSources[i]
-		if ms.Path == "" || seen[ms.Path] {
+	seen := map[classifiedSource]bool{}
+	for _, source := range item.MediaSources {
+		kind, content := p.classifyPath(source.Path)
+		classified := classifiedSource{kind, content}
+		if content == "" || seen[classified] {
 			continue
 		}
-		seen[ms.Path] = true
-		if strings.EqualFold(ms.Protocol, "Http") || strings.HasPrefix(ms.Path, "http://") || strings.HasPrefix(ms.Path, "https://") {
-			if kind := p.classifyContent(ms.Path); kind == mediaProject || kind == mediaExternalHTTP {
-				out = append(out, classifiedSource{kind, strings.TrimSpace(ms.Path)})
-			}
-		}
+		seen[classified] = true
+		out = append(out, classified)
 	}
 	if len(out) == 0 {
 		kind, content := p.classifyPath(item.Path)
@@ -1334,13 +1323,14 @@ func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
 	if embyPath == "" {
 		return mediaUnknown, ""
 	}
-	if strings.HasPrefix(embyPath, "http://") || strings.HasPrefix(embyPath, "https://") {
+	lowerPath := strings.ToLower(embyPath)
+	if strings.HasPrefix(lowerPath, "http://") || strings.HasPrefix(lowerPath, "https://") {
 		if kind := p.classifyContent(embyPath); kind == mediaProject || kind == mediaExternalHTTP {
 			return kind, embyPath
 		}
 		return mediaAdminOnly, ""
 	}
-	if !strings.HasSuffix(strings.ToLower(embyPath), ".strm") {
+	if !strings.HasSuffix(lowerPath, ".strm") {
 		return mediaAdminOnly, ""
 	}
 	content, err := p.strmContentForPath(embyPath)
@@ -1818,14 +1808,15 @@ func (a *App) reconcileProxy() error {
 	if err != nil {
 		return err
 	}
-	// 热更新保留直链/身份缓存，避免每次保存设置后详情预提取/播放重新刷接口
+	// 上游相同时保留直链和身份缓存快照。旧实例仍可能处理请求。
 	if a.proxyHandler != nil {
-		if old := a.proxyHandler.cur.Load(); old != nil {
+		if old := a.proxyHandler.cur.Load(); old != nil &&
+			old.opt.EmbyAddr == opt.EmbyAddr && old.opt.EmbyAPIKey == opt.EmbyAPIKey {
 			if old.cache != nil {
 				inst.cache = old.cache
 			}
 			old.identMu.Lock()
-			inst.identCache = old.identCache
+			inst.identCache = maps.Clone(old.identCache)
 			old.identMu.Unlock()
 		}
 	}

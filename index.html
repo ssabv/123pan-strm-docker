@@ -4580,11 +4580,12 @@ async function spaRunArchive(id) {
     var result = await spaRequest('/api/archive/jobs/' + encodeURIComponent(id) + '/run', 'POST');
     if (!result.ok) throw new Error(result.error || '运行失败');
     spaSetMessage('spaArchiveMessage', '归档任务正在运行…');
-    await pollTask(result.task_id, function(task) {
+    var completed = await pollTask(result.task_id, function(task) {
       spaSetMessage('spaArchiveMessage', task.message || '归档任务正在运行…');
     });
-    spaSetMessage('spaArchiveMessage', '归档任务已完成');
-    spaLoadArchiveJobs();
+    var failed = completed.result && completed.result.status === 'failed';
+    await spaLoadArchiveJobs();
+    spaSetMessage('spaArchiveMessage', completed.message || '归档任务已完成', failed);
   } catch (error) {
     spaSetMessage('spaArchiveMessage', '运行失败：' + error.message, true);
   }
