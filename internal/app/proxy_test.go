@@ -383,29 +383,42 @@ func TestLocalAndExternalAdminOnly(t *testing.T) {
 		name       string
 		itemPath   string
 		sourcePath string
+		external   bool
 	}{
-		{"本地文件", "/media/movies/movie.mkv", "/media/movies/movie.mkv"},
-		{"外部STRM", "/media/strm/movie.strm", extURL},
+		{"本地文件", "/media/movies/movie.mkv", "/media/movies/movie.mkv", false},
+		{"外部STRM", "/media/strm/movie.strm", extURL, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			srv := fakeEmbyMedia(t, c.itemPath, c.sourcePath)
 			defer srv.Close()
 
-			// 管理员（未绑定、回退开关关）：stream 透传、PlaybackInfo 原样、下载放行
+			// 管理员（未绑定、回退开关关）：本地 stream 透传/PlaybackInfo 原样；
+			// 外部 STRM 像 MediaWarp 一样 PlaybackInfo 强制直链、stream 302 到内容 URL。
 			p := newTestProxy(t, srv.URL)
 			p.opt.FallbackGlobal = false
 			p.opt.PathMaps = [][2]string{{"/media/strm", filepath.Join(dir, "strm")}}
 			rec := httptest.NewRecorder()
 			p.ServeHTTP(rec, streamReq(p))
-			if rec.Code != 200 || rec.Body.String() != "emby-upstream" {
+			if c.external {
+				if rec.Code != http.StatusFound || rec.Header().Get("Location") != extURL {
+					t.Fatalf("管理员外部 STRM stream 应 302 到直链，实际 %d loc=%q", rec.Code, rec.Header().Get("Location"))
+				}
+			} else if rec.Code != 200 || rec.Body.String() != "emby-upstream" {
 				t.Fatalf("管理员 stream 应透传，实际 %d: %s", rec.Code, rec.Body.String())
 			}
 			req := httptest.NewRequest(http.MethodPost, "/Items/item1/PlaybackInfo", nil)
 			req.Header.Set("X-Emby-Token", "usertoken")
 			rec = httptest.NewRecorder()
 			p.ServeHTTP(rec, req)
-			if rec.Code != 200 || !strings.Contains(rec.Body.String(), c.sourcePath) ||
+			if c.external {
+				body := rec.Body.String()
+				if rec.Code != 200 || !strings.Contains(body, "DirectStreamUrl") ||
+					strings.Contains(body, "TranscodingUrl") || strings.Contains(body, extURL) ||
+					!strings.Contains(body, `"SupportsTranscoding":false`) {
+					t.Fatalf("管理员外部 STRM PlaybackInfo 应强制直链改写，实际 %d: %s", rec.Code, body)
+				}
+			} else if rec.Code != 200 || !strings.Contains(rec.Body.String(), c.sourcePath) ||
 				!strings.Contains(rec.Body.String(), "TranscodingUrl") {
 				t.Fatalf("管理员 PlaybackInfo 应原样返回，实际 %d: %s", rec.Code, rec.Body.String())
 			}
@@ -421,8 +434,8 @@ func TestLocalAndExternalAdminOnly(t *testing.T) {
 			bindInviteU1(t, p)
 			rec = httptest.NewRecorder()
 			p.ServeHTTP(rec, streamReq(p))
-			if rec.Code != http.StatusForbidden {
-				t.Fatalf("邀请用户 stream 应 403，实际 %d: %s", rec.Code, rec.Body.String())
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Header().Get("Location"), extURL) {
+				t.Fatalf("邀请用户 stream 应 403 且不泄露直链，实际 %d: %s", rec.Code, rec.Body.String())
 			}
 			for _, method := range []string{http.MethodPost, http.MethodGet} {
 				req = httptest.NewRequest(method, "/Items/item1/PlaybackInfo", nil)
@@ -482,5 +495,29 @@ func TestProjectStrmUnaffectedByAdminOnlyRule(t *testing.T) {
 	p.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("邀请用户下载本项目 STRM 应 403，实际 %d", rec.Code)
+	}
+}
+
+// 外部 STRM 内容指向本机/内网时，管理员 stream 也不 302（防内网地址）。
+func TestExternalStrmInternalURLRejected(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "strm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	internal := "http://127.0.0.1:5244/d/movie.mkv"
+	if err := os.WriteFile(filepath.Join(dir, "strm", "movie.strm"), []byte(internal), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := fakeEmbyMedia(t, "/media/strm/movie.strm", internal)
+	defer srv.Close()
+	p := newTestProxy(t, srv.URL)
+	p.opt.PathMaps = [][2]string{{"/media/strm", filepath.Join(dir, "strm")}}
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, streamReq(p))
+	if rec.Code != http.StatusForbidden || rec.Header().Get("Location") == internal {
+		t.Fatalf("内网外部直链应 403，实际 %d loc=%q", rec.Code, rec.Header().Get("Location"))
+	}
+	if kind, content := p.classifyPath("/media/strm/movie.strm"); kind != mediaExternalHTTP || content != internal {
+		t.Fatalf("分类应保留外部内容 URL，实际 kind=%v content=%q", kind, content)
 	}
 }

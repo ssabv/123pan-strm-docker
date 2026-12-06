@@ -494,8 +494,10 @@ func isHopHeader(k string) bool {
 
 // rewritePlaybackInfo 按媒体来源分流：
 //   - 本项目 STRM：强制直链直连，DirectStreamUrl 指向反代带 uid+签名的地址；
-//   - 本地文件/外部 STRM：只有管理员能播，原样返回让 Emby 正常处理；
-//     邀请用户直接拦截（blocked），不泄露本地路径/外部直链；
+//   - 外部 HTTP STRM（别的软件生成、内容是 http/https 直链）：只有管理员能播，
+//     像 MediaWarp 一样强制 DirectPlay 改写，stream 再 302 到内容 URL，
+//     不走 Emby 中转；邀请用户拦截，不泄露外部直链；
+//   - 本地文件：只有管理员能播，原样返回让 Emby 正常处理；邀请用户拦截；
 //   - 到期/撤销用户一律拦截。
 //
 // 返回 blocked=true 时调用方回 403 且不透传上游响应。
@@ -531,14 +533,20 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 			itemID = pathBaseItemID(r.URL.Path)
 		}
 		msPath, _ := ms["Path"].(string)
-		if p.classifySource(itemID, msPath) != mediaProject {
+		kind := p.classifySource(itemID, msPath)
+		if kind != mediaProject && kind != mediaExternalHTTP {
 			if inv != nil {
-				// 邀请用户：本地/外部来源直接剔除，全部剔除则拦截
+				// 邀请用户：本地来源直接剔除，全部剔除则拦截
 				changed = true
 				continue
 			}
-			// 管理员：本地/外部来源原样保留，Emby 正常播（含转码）
+			// 管理员：本地来源原样保留，Emby 正常播（含转码）
 			kept = append(kept, ms)
+			continue
+		}
+		if kind == mediaExternalHTTP && inv != nil {
+			// 外部 STRM 只有管理员能播：邀请用户剔除，不泄露外部直链
+			changed = true
 			continue
 		}
 		msID, _ := ms["Id"].(string)
@@ -564,7 +572,7 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		return nil, true, nil
 	}
 	if !changed {
-		// 管理员播本地/外部媒体：原样返回
+		// 管理员播本地媒体：原样返回
 		return raw, false, nil
 	}
 	payload["MediaSources"] = kept
@@ -577,9 +585,10 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 type mediaKind int
 
 const (
-	mediaUnknown   mediaKind = iota
-	mediaProject             // 本项目 STRM（无签名/带签名旧链接均可）
-	mediaAdminOnly           // 本地文件或别的软件生成的 STRM
+	mediaUnknown      mediaKind = iota
+	mediaProject                // 本项目 STRM（无签名/带签名旧链接均可）
+	mediaExternalHTTP           // 外部 HTTP STRM：别的软件生成，内容是 http/https 直链
+	mediaAdminOnly              // 本地文件
 )
 
 // lookupPlayUser 区分邀请用户（已绑定且有效）、到期/撤销（inactive，必须拒绝）
@@ -595,7 +604,7 @@ func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
 	return nil, false
 }
 
-// classifyContent 判断 STRM 内容是不是本项目格式。
+// classifyContent 判断 STRM 内容：本项目格式 / 外部 http(s) 直链 / 其它。
 func (p *EmbyProxy) classifyContent(content string) mediaKind {
 	content = strings.TrimSpace(content)
 	if _, err := parsePlayRef(content); err == nil {
@@ -604,10 +613,15 @@ func (p *EmbyProxy) classifyContent(content string) mediaKind {
 	if _, err := p.parseLegacyPlayRef(content); err == nil {
 		return mediaProject
 	}
+	if u, err := url.Parse(content); err == nil && u.Host != "" &&
+		(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
+		return mediaExternalHTTP
+	}
 	return mediaAdminOnly
 }
 
-// classifyItem 按 Emby 条目路径分类，并返回本项目 STRM 的内容（供解析直链）。
+// classifyItem 按 Emby 条目路径分类，并返回 STRM 内容
+// （本项目供解析直链，外部 HTTP 供 302）。
 func (p *EmbyProxy) classifyItem(itemID string) (mediaKind, string) {
 	embyPath, err := p.client.ItemPath(itemID)
 	if err != nil {
@@ -618,15 +632,16 @@ func (p *EmbyProxy) classifyItem(itemID string) (mediaKind, string) {
 }
 
 // classifyPath 按路径/链接分类：.strm 读内容判断，http 链接看是不是本项目
-// 格式，其余（本地文件）一律管理员专属。
+// 格式或外部直链，其余（本地文件）一律管理员专属。
+// 外部 HTTP STRM 保留内容 URL，供管理员 stream 时 302（不走 Emby 中转）。
 func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
 	embyPath = strings.TrimSpace(embyPath)
 	if embyPath == "" {
 		return mediaUnknown, ""
 	}
 	if strings.HasPrefix(embyPath, "http://") || strings.HasPrefix(embyPath, "https://") {
-		if p.classifyContent(embyPath) == mediaProject {
-			return mediaProject, embyPath
+		if kind := p.classifyContent(embyPath); kind == mediaProject || kind == mediaExternalHTTP {
+			return kind, embyPath
 		}
 		return mediaAdminOnly, ""
 	}
@@ -638,8 +653,9 @@ func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
 		log.Printf("[播放] 读取 STRM 失败 path=%s: %v", embyPath, err)
 		return mediaUnknown, ""
 	}
-	if p.classifyContent(content) == mediaProject {
-		return mediaProject, content
+	content = strings.TrimSpace(content)
+	if kind := p.classifyContent(content); kind == mediaProject || kind == mediaExternalHTTP {
+		return kind, content
 	}
 	return mediaAdminOnly, ""
 }
@@ -759,15 +775,34 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	kind, content := p.classifyItem(itemID)
-	if kind != mediaProject {
+	if kind == mediaExternalHTTP {
 		if inv != nil {
-			// 本地文件/外部 STRM 只有管理员能播，邀请用户拒绝
-			log.Printf("[播放] 拒绝邀请用户播放本地/外部媒体 item=%s user=%s", itemID, uid)
+			// 外部 STRM 只有管理员能播，邀请用户拒绝且不泄露直链
+			log.Printf("[播放] 拒绝邀请用户播放外部 STRM item=%s user=%s", itemID, uid)
 			http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
 			return
 		}
-		// 管理员：不拦截，透传给 Emby 正常播（本地文件/外部直链都由 Emby 处理）
-		log.Printf("[播放] 管理员本地/外部媒体透传 item=%s user=%s", itemID, uid)
+		// 管理员：像 MediaWarp 一样 302 到 STRM 内容 URL，客户端直连源站，
+		// 不走 Emby 中转；302 前校验防内容指向本机/内网地址。
+		if err := validateUpstreamURL(content); err != nil {
+			log.Printf("[播放] 外部 STRM 直链校验拒绝 item=%s user=%s: %v", itemID, uid, err)
+			http.Error(w, "外部直链地址不允许", http.StatusForbidden)
+			return
+		}
+		log.Printf("[播放] 外部 STRM 302 item=%s user=%s", itemID, uid)
+		w.Header().Set("Cache-Control", "no-store")
+		http.Redirect(w, r, content, http.StatusFound)
+		return
+	}
+	if kind != mediaProject {
+		if inv != nil {
+			// 本地文件只有管理员能播，邀请用户拒绝
+			log.Printf("[播放] 拒绝邀请用户播放本地媒体 item=%s user=%s", itemID, uid)
+			http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
+			return
+		}
+		// 管理员：不拦截，透传给 Emby 正常播
+		log.Printf("[播放] 管理员本地媒体透传 item=%s user=%s", itemID, uid)
 		p.rp.ServeHTTP(w, r)
 		return
 	}
@@ -870,8 +905,8 @@ func (p *EmbyProxy) resolveFor(uid string, inv *Invite, content string) (string,
 		ref, err = p.parseLegacyPlayRef(content)
 	}
 	if err != nil {
-		// 外部直链/非本项目格式不在这里放行：管理员在 handleStream 已透传
-		// 给 Emby，邀请用户已被拒绝，走到这里一律报错防绕过。
+		// 外部直链/非本项目格式不在这里解析：管理员在 handleStream 已 302
+		// 到内容 URL，邀请用户已被拒绝，走到这里一律报错防绕过。
 		return "", err
 	}
 	if inv != nil {
