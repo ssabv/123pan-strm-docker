@@ -123,3 +123,20 @@ func TestProxySettingsViaUI(t *testing.T) {
 		t.Fatalf("坏路径映射应 400，实际 %d", rec.Code)
 	}
 }
+
+// 回归：选缓存目录时前端传字符串 fileId，/api/config 不应报请求格式错误。
+func TestConfigCacheFolderStringID(t *testing.T) {
+	app := newTestAppForHTTP(t)
+	h := app.handler()
+	rec := postConfig(t, h, `{"cache_folder_id":"123456","cache_folder_name":"缓存"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("字符串 cache_folder_id 应 200，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := app.cfg.Config()["cache_folder_id"]; got != float64(123456) && got != int64(123456) {
+		t.Fatalf("cache_folder_id 应存为 123456，实际 %#v", got)
+	}
+	rec = postConfig(t, h, `{"cache_folder_id":789,"cache_folder_name":"缓存2"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("数字 cache_folder_id 应 200，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+}
