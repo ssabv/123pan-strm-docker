@@ -108,7 +108,7 @@ docker compose up -d
 | `SERVER_BASE` | 写入 STRM 的服务地址 |
 | `/data` | 持久化配置和 JSON 库 |
 | `/strm` | STRM 输出目录 |
-| `ADMIN_PASSWORD` | 管理员密码；不填则首次启动随机生成到 `data/admin_password.txt`。管理页与全部管理接口都要用它登录（用户名 `admin`） |
+| `ADMIN_PASSWORD` | 可选。老部署填了继续用原密码登录（用户名 `admin`，或 `ADMIN_USERNAME`）；不填则首次打开管理页引导设置管理员账号密码，设置后哈希存 `data/admin_credentials.json`。管理页概览可改密码（env 设置的需改环境变量） |
 | `TRUSTED_PROXIES` | 可信反代 IP/CIDR（逗号分隔）；只有直连对端在名单内才信任 `X-Forwarded-For`，默认不信任 |
 | `CORS_ALLOWED_ORIGINS` | 允许跨域的完整 Origin（逗号分隔）；默认仅同源，跨站写请求会被拒绝 |
 | `PLAY_LINK_TTL_HOURS` | STRM 播放链接签名有效期（小时），默认 365 天；直连 `/play` 无签名一律拒绝；旧无签名 STRM 经 Emby 反代播放不用重新生成 |

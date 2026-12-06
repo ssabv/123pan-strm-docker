@@ -22,7 +22,7 @@ services:
       # - EMBY_API_KEY=请填写Emby_API_KEY   # 示例：填好真实值后去掉行首 # 才生效
       - PROXY_PUBLIC_BASE=http://192.168.31.189:8097
       - STRM_PATH_MAP=/media/strm:/strm
-      # 管理端 /admin 的密码；不填会随机生成并写入 data/admin_password.txt
+      # 管理员密码（可选）：老部署填原密码继续用；不填首次打开管理页设置
       # - ADMIN_PASSWORD=   # 示例：填好真实值后去掉行首 # 才生效
     volumes:
       # 保存账号配置、秒传 JSON 库、token 缓存

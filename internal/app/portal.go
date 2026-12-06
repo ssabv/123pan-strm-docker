@@ -345,14 +345,6 @@ func (a *App) publicEmbyBase(r *http.Request) string {
 
 // ---------- 管理端 ----------
 
-// checkAdminAuth 管理员密码为空时一律拒绝（fail-closed，M1）
-func checkAdminAuth(user, pass string, ok bool, want string) bool {
-	if want == "" {
-		return false
-	}
-	return ok && user == "admin" && subtleCompare(pass, want)
-}
-
 func (a *App) adminAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		_, _, adminLim := a.limiters()
@@ -361,14 +353,21 @@ func (a *App) adminAuth(next http.HandlerFunc) http.HandlerFunc {
 			writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
 			return
 		}
-		user, pass, ok := r.BasicAuth()
-		want := adminPassword(a.cfg.DataDir)
-		if want == "" {
-			log.Printf("[管理端] 管理员密码不可用，已拒绝请求（fail-closed）")
-			writeJSON(w, 503, map[string]any{"ok": false, "error": "管理员密码不可用，请检查服务端配置"})
+		cred := a.cfg.adminCredential()
+		if cred == nil {
+			// 全新安装未设置管理员：页面引导首次设置，接口一律拒绝（fail-closed）
+			if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
+				(r.URL.Path == "/" || r.URL.Path == "/admin" || r.URL.Path == "/archive") {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.Header().Set("Cache-Control", "no-store")
+				w.Write([]byte(adminSetupPageHTML))
+				return
+			}
+			writeJSON(w, 503, map[string]any{"ok": false, "error": "管理员尚未设置，请先打开管理页完成首次设置", "setup_required": true})
 			return
 		}
-		if !checkAdminAuth(user, pass, ok, want) {
+		user, pass, ok := r.BasicAuth()
+		if !ok || !cred.verify(a.cfg.DataDir, user, pass) {
 			// 只对带了凭据的失败计数，避免无凭据的页面首访把自己锁死
 			if ok {
 				adminLim.Record(ip)
@@ -379,6 +378,85 @@ func (a *App) adminAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		next(w, r)
 	}
+}
+
+// handleAdminSetup 首次设置管理员账号密码：仅未设置时可用，设置后关闭。
+func (a *App) handleAdminSetup(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	_, _, adminLim := a.limiters()
+	ip := clientIP(r)
+	if adminLim.Blocked(ip) {
+		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
+		return
+	}
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Username == "" {
+		req.Username = "admin"
+	}
+	if msg := validateAdminSetup(req.Username, req.Password); msg != "" {
+		adminLim.Record(ip)
+		writeJSON(w, 400, map[string]any{"ok": false, "error": msg})
+		return
+	}
+	if err := a.cfg.setupAdminCredential(req.Username, req.Password); err != nil {
+		if errors.Is(err, errAdminAlreadySetup) {
+			writeJSON(w, 403, map[string]any{"ok": false, "error": "管理员已设置，首次设置已关闭"})
+			return
+		}
+		log.Printf("[管理端] 首次设置管理员失败: %v", err)
+		writeJSON(w, 500, map[string]any{"ok": false, "error": "保存失败，请检查数据目录权限"})
+		return
+	}
+	log.Printf("[管理端] 管理员账号已首次设置（用户 %s）", req.Username)
+	writeJSON(w, 200, map[string]any{"ok": true, "username": req.Username})
+}
+
+// handleAdminChangePassword 管理页改管理员密码：校验旧密码后哈希落盘。
+func (a *App) handleAdminChangePassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	_, _, adminLim := a.limiters()
+	ip := clientIP(r)
+	if adminLim.Blocked(ip) {
+		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
+		return
+	}
+	var req struct {
+		OldPassword string `json:"old_password"`
+		NewPassword string `json:"new_password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
+		return
+	}
+	if len(req.NewPassword) < 8 || len(req.NewPassword) > 128 {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "新密码需 8~128 位"})
+		return
+	}
+	if err := a.cfg.changeAdminPassword(req.OldPassword, req.NewPassword); err != nil {
+		if err.Error() == "旧密码不正确" {
+			adminLim.Record(ip)
+			writeJSON(w, 403, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	log.Printf("[管理端] 管理员密码已修改")
+	writeJSON(w, 200, map[string]any{"ok": true})
 }
 
 func (a *App) handleAdminPage(w http.ResponseWriter, r *http.Request) {
@@ -572,42 +650,9 @@ func (a *App) handleAdminInviteItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// adminPassword 环境变量优先；否则首次启动生成随机密码并落盘 0600，避免默认弱口令
-func adminPassword(dataDir string) string {
-	if p := strings.TrimSpace(envOr("ADMIN_PASSWORD", "")); p != "" {
-		return p
-	}
-	p := adminPasswordCached(dataDir)
-	return p
-}
-
-var (
-	adminPassOnce sync.Once
-	adminPassVal  string
-	adminPassErr  error
-)
-
-func adminPasswordCached(dataDir string) string {
-	adminPassOnce.Do(func() {
-		var created bool
-		adminPassVal, created, adminPassErr = loadOrCreateAdminPassword(dataDir)
-		if adminPassErr != nil {
-			log.Printf("[管理端] 读取管理员密码失败: %v", adminPassErr)
-			adminPassVal = ""
-		}
-		// 只在真正首次生成时打一次，之后启动不再把密码写进日志（M1）
-		if created && adminPassVal != "" && envOr("ADMIN_PASSWORD", "") == "" {
-			log.Printf("[管理端] 管理员密码（首次生成，已存 data/admin_password.txt）: %s", adminPassVal)
-		}
-	})
-	return adminPassVal
-}
-
 func envOr(k, def string) string {
 	if v := strings.TrimSpace(getenv(k)); v != "" {
 		return v
 	}
 	return def
 }
-
-var errNoAdminPass = errors.New("管理员密码不可用")
