@@ -44,6 +44,12 @@ type App struct {
 
 	// resolvePlayURL 项目账号直链解析（测试可注入，nil 时走真实解析）
 	resolvePlayURL func(name, etag string, size int64, fastMode bool) string
+
+	// 管理员自动缓存目录 ID 缓存（按账号哈希隔离）：免得每次播放都
+	// createFolder 撞同名冲突再列根目录查找。目录被删/秒传失败即失效。
+	cacheFolderMu      sync.Mutex
+	cacheFolderAccount string
+	cacheFolderID      int64
 }
 
 // resolveProjectPlayURL 解析项目账号播放直链

@@ -2,6 +2,8 @@ package app
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -246,6 +248,53 @@ type EmbyProxy struct {
 	adminCache  map[string]adminCacheEntry
 	adminRoster map[string]bool // API Key 拉到的管理员名单（归一化 Guid）
 	rosterExp   time.Time
+
+	// token→uid 短缓存（60 秒）：PlaybackInfo/stream/详情连续请求
+	// 不再每次向 Emby 查 Sessions/Users。key 只存 token 哈希。
+	identMu    sync.Mutex
+	identCache map[string]identCacheEntry
+}
+
+type identCacheEntry struct {
+	uid    string
+	strong bool
+	exp    time.Time
+}
+
+const identityCacheTTL = 60 * time.Second
+
+func identityCacheKey(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
+}
+
+func (p *EmbyProxy) cachedIdentity(tok string) (uid string, strong, ok bool) {
+	p.identMu.Lock()
+	defer p.identMu.Unlock()
+	e, hit := p.identCache[identityCacheKey(tok)]
+	if !hit || time.Now().After(e.exp) {
+		return "", false, false
+	}
+	return e.uid, e.strong, true
+}
+
+// storeIdentity 只缓存成功结果；失败不缓存，Emby 恢复后立即能认。
+func (p *EmbyProxy) storeIdentity(tok, uid string, strong bool) {
+	if tok == "" || uid == "" {
+		return
+	}
+	p.identMu.Lock()
+	defer p.identMu.Unlock()
+	if p.identCache == nil {
+		p.identCache = map[string]identCacheEntry{}
+	}
+	now := time.Now()
+	for k, e := range p.identCache {
+		if now.After(e.exp) {
+			delete(p.identCache, k)
+		}
+	}
+	p.identCache[identityCacheKey(tok)] = identCacheEntry{uid: uid, strong: strong, exp: now.Add(identityCacheTTL)}
 }
 
 type adminCacheEntry struct {
@@ -442,27 +491,28 @@ func sessionUserByToken(sessions []EmbySession, tok string) string {
 }
 
 // tokenOwnedBy 核验候选 token 确实属于 uid：服务端 API Key 直接认，
-// 否则用 API Key 查 /Sessions 按 AccessToken 精确匹配主人。匹配不到
-// 就不认管理员捷径，交回 resolveTokenIdentity 逐 token 解析。
-func (p *EmbyProxy) tokenOwnedBy(toks []string, uid string) bool {
+// 否则用 API Key 查 /Sessions 按 AccessToken 精确匹配主人。返回命中的
+// token（供身份缓存按该 token 存），匹配不到返回空串，不认管理员捷径，
+// 交回 resolveTokenIdentity 逐 token 解析。
+func (p *EmbyProxy) tokenOwnedBy(toks []string, uid string) string {
 	if p.client == nil {
-		return false
+		return ""
 	}
 	for _, t := range toks {
 		if p.client.APIKey != "" && t == p.client.APIKey {
-			return true
+			return t
 		}
 	}
 	sessions, err := p.client.SessionsByAPIKey()
 	if err != nil {
-		return false
+		return ""
 	}
 	for _, t := range toks {
 		if sameEmbyUserID(sessionUserByToken(sessions, t), uid) {
-			return true
+			return t
 		}
 	}
-	return false
+	return ""
 }
 
 func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, string) {
@@ -481,16 +531,32 @@ func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok str
 		return "", "", false
 	}
 	hint := userIDHint(r, body)
-	if p.inAdminRoster(hint) && p.tokenOwnedBy(toks, hint) {
-		log.Printf("[播放] 身份识别成功 path=%s user=%s 方式=管理员名单 strong=true", r.URL.Path, hint)
-		return hint, toks[0], true
+	if p.inAdminRoster(hint) {
+		// 60 秒内已核验过某候选 token 属于该管理员：免查 Sessions。
+		// 只认缓存 uid 与 hint 一致的，不让旧邀请 token 的缓存盖掉捷径。
+		for _, t := range toks {
+			if u, _, ok := p.cachedIdentity(t); ok && sameEmbyUserID(u, hint) {
+				log.Printf("[播放] 身份识别成功 path=%s user=%s 方式=管理员名单缓存 strong=true", r.URL.Path, hint)
+				return hint, toks[0], true
+			}
+		}
+		if matched := p.tokenOwnedBy(toks, hint); matched != "" {
+			p.storeIdentity(matched, hint, true)
+			log.Printf("[播放] 身份识别成功 path=%s user=%s 方式=管理员名单 strong=true", r.URL.Path, hint)
+			return hint, toks[0], true
+		}
 	}
 	// 候选按可信度排序，第一个能解析的即当前会话：不能让后面
 	// 缓存 URL 里的邀请 api_key（强证据）盖掉前面管理员会话
-	// token 的弱证据解析结果，否则又认反。
+	// token 的弱证据解析结果，否则又认反。缓存同样按此顺序逐个查。
 	var reasons []string
 	for _, t := range toks {
+		if u, st, ok := p.cachedIdentity(t); ok {
+			log.Printf("[播放] 身份识别成功 path=%s user=%s strong=%v hint=%s 方式=缓存", r.URL.Path, u, st, hint)
+			return u, t, st
+		}
 		if u, st, reason := p.resolveTokenIdentity(t, hint); u != "" {
+			p.storeIdentity(t, u, st)
 			log.Printf("[播放] 身份识别成功 path=%s user=%s strong=%v hint=%s", r.URL.Path, u, st, hint)
 			return u, t, st
 		} else if reason != "" {
@@ -778,6 +844,9 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 
 	kept := make([]any, 0, len(sources))
 	changed := false
+	// 改写成功的本项目来源：改写完成后后台预解析当前集，stream 命中缓存
+	type currentTarget struct{ itemID, content string }
+	var currents []currentTarget
 	for _, s := range sources {
 		ms, ok := s.(map[string]any)
 		if !ok {
@@ -790,7 +859,7 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		msPath, _ := ms["Path"].(string)
 		msID0, _ := ms["Id"].(string)
 		msProtocol, _ := ms["Protocol"].(string)
-		kind := p.classifySource(itemID, msID0, msPath, msProtocol)
+		kind, content := p.classifySourceContent(itemID, msID0, msPath, msProtocol)
 		log.Printf("[播放] PlaybackInfo 分类 item=%s 分类=%s 角色=%s 协议=%s 来源主机=%s", itemID, kind, playRole(inv, inactive), msProtocol, urlHostOnly(msPath))
 		if kind != mediaProject && kind != mediaExternalHTTP {
 			if inv != nil {
@@ -835,6 +904,9 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		ms["Protocol"] = "Http"
 		kept = append(kept, ms)
 		changed = true
+		if kind == mediaProject && content != "" {
+			currents = append(currents, currentTarget{itemID, content})
+		}
 		log.Printf("[播放] PlaybackInfo 改写直链 item=%s 分类=%s 角色=%s adm=%s", itemID, kind, playRole(inv, inactive), adm)
 	}
 	log.Printf("[播放] PlaybackInfo 完成 user=%s 角色=%s 保留来源=%d/%d 改写=%v", uid, playRole(inv, inactive), len(kept), len(sources), changed)
@@ -848,7 +920,22 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 	}
 	payload["MediaSources"] = kept
 	out, err := json.Marshal(payload)
-	return out, "", err
+	if err != nil {
+		return out, "", err
+	}
+	// 改写成功：后台预解析当前集（不阻塞 PlaybackInfo 响应）。
+	// 管理员回退关闭时本项目 STRM 本就播不了，不拿项目账号预解析。
+	if inv != nil || p.opt.FallbackGlobal {
+		seen := map[string]bool{}
+		for _, c := range currents {
+			if seen[c.itemID+"\x00"+c.content] {
+				continue
+			}
+			seen[c.itemID+"\x00"+c.content] = true
+			p.prefetchCurrent(uid, inv, c.itemID, c.content)
+		}
+	}
+	return out, "", nil
 }
 
 // ---------- 媒体来源分类与播放权限 ----------
@@ -1224,16 +1311,22 @@ func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
 // ModifyPlaybackInfo：来源 Path 即 STRM 内容 URL、Protocol=Http）：
 // 先按来源 Path/Protocol 判断，判断不了再查条目 MediaSources。
 func (p *EmbyProxy) classifySource(itemID, msID, msPath, msProtocol string) mediaKind {
+	kind, _ := p.classifySourceContent(itemID, msID, msPath, msProtocol)
+	return kind
+}
+
+// classifySourceContent 同 classifySource，并带回 STRM 内容，
+// 供 PlaybackInfo 改写后预解析当前集（stream 的缓存 key 按内容算）。
+func (p *EmbyProxy) classifySourceContent(itemID, msID, msPath, msProtocol string) (mediaKind, string) {
 	if strings.HasPrefix(msPath, "http://") || strings.HasPrefix(msPath, "https://") {
 		if kind := p.classifyContent(msPath); kind == mediaProject || kind == mediaExternalHTTP {
-			return kind
+			return kind, strings.TrimSpace(msPath)
 		}
 	}
-	if kind, _ := p.classifyPath(msPath); kind != mediaUnknown && kind != mediaAdminOnly {
-		return kind
+	if kind, content := p.classifyPath(msPath); kind != mediaUnknown && kind != mediaAdminOnly {
+		return kind, content
 	}
-	kind, _ := p.classifyItemSource(itemID, msID)
-	return kind
+	return p.classifyItemSource(itemID, msID)
 }
 
 // gatedPlaybackKind 识别 stream 之外同样能拿到媒体的路径：
@@ -1676,10 +1769,15 @@ func (a *App) reconcileProxy() error {
 	if err != nil {
 		return err
 	}
-	// 热更新保留直链缓存，避免每次保存设置后详情预提取/播放重新刷 123 接口
+	// 热更新保留直链/身份缓存，避免每次保存设置后详情预提取/播放重新刷接口
 	if a.proxyHandler != nil {
-		if old := a.proxyHandler.cur.Load(); old != nil && old.cache != nil {
-			inst.cache = old.cache
+		if old := a.proxyHandler.cur.Load(); old != nil {
+			if old.cache != nil {
+				inst.cache = old.cache
+			}
+			old.identMu.Lock()
+			inst.identCache = old.identCache
+			old.identMu.Unlock()
 		}
 	}
 	if a.proxySrv != nil && a.proxyPort == opt.Port {

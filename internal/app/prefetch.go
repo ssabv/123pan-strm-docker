@@ -150,6 +150,58 @@ func (p *EmbyProxy) prefetchNext(uid, itemID string) {
 	}()
 }
 
+// prefetchCurrent PlaybackInfo 改写成功后后台预解析当前集直链进缓存，
+// stream 到达时命中直接 302，省掉起播时现解析网盘直链的等待。
+// 复用详情/下一集预提取的开关、inflight 去重与并发上限；已缓存不重复解析，
+// 邀请用户解析前再查绑定状态（到期/撤销放弃，绝不回退项目账号）。
+func (p *EmbyProxy) prefetchCurrent(uid string, inv *Invite, itemID, content string) {
+	if !p.opt.PrefetchEnable || p.cache == nil || p.opt.PrefetchTTL <= 0 || content == "" {
+		return
+	}
+	if _, ok := p.cache.get(directLinkKey(uid, itemID, content)); ok {
+		return // 已缓存（含详情预提取），stream 直接命中
+	}
+	key := uid + "\x00" + itemID
+	p.inflightMu.Lock()
+	if p.inflight == nil {
+		p.inflight = map[string]bool{}
+	}
+	if p.inflight[key] {
+		p.inflightMu.Unlock()
+		return // 已有预提取进行中（详情/下一集/重复 PlaybackInfo）
+	}
+	p.inflight[key] = true
+	p.inflightMu.Unlock()
+
+	go func() {
+		defer func() {
+			p.inflightMu.Lock()
+			delete(p.inflight, key)
+			p.inflightMu.Unlock()
+			if p.prefetchDone != nil {
+				p.prefetchDone <- struct{}{}
+			}
+		}()
+		if p.prefetchSem != nil {
+			p.prefetchSem <- struct{}{}
+			defer func() { <-p.prefetchSem }()
+		}
+		if inv != nil {
+			fresh, err := p.app.invites.ActiveByEmbyUser(uid)
+			if err != nil || fresh == nil {
+				log.Printf("[预提取] 当前集跳过 item=%s user=%s 原因=绑定无效/到期/撤销", itemID, uid)
+				return
+			}
+			inv = fresh
+		}
+		if _, err := p.resolveCached(uid, inv, itemID, content); err != nil {
+			log.Printf("[预提取] 解析当前集直链失败 item=%s user=%s: %v", itemID, uid, err)
+			return
+		}
+		log.Printf("[预提取] 当前集直链已缓存 item=%s user=%s", itemID, uid)
+	}()
+}
+
 // strmContentForPath 映射 Emby 路径到本机并读 STRM 内容。
 func (p *EmbyProxy) strmContentForPath(embyPath string) (string, error) {
 	local, ok := p.mapPath(embyPath)

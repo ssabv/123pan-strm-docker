@@ -37,6 +37,36 @@ func resetCacheForAccountChange(cacheData map[string]any, currentHash string) ma
 	return cacheData
 }
 
+// 自动缓存目录 ID 的内存缓存：账号变了不命中，失效时按 ID 精确清除
+// （并发播放里旧请求失败不能清掉新请求刚存的新目录）。
+func (a *App) cachedCacheFolderID(accountHash string) int64 {
+	a.cacheFolderMu.Lock()
+	defer a.cacheFolderMu.Unlock()
+	if a.cacheFolderAccount == accountHash {
+		return a.cacheFolderID
+	}
+	return 0
+}
+
+func (a *App) storeCacheFolderID(accountHash string, id int64) {
+	if id <= 0 {
+		return
+	}
+	a.cacheFolderMu.Lock()
+	defer a.cacheFolderMu.Unlock()
+	a.cacheFolderAccount = accountHash
+	a.cacheFolderID = id
+}
+
+func (a *App) clearCacheFolderID(accountHash string, id int64) {
+	a.cacheFolderMu.Lock()
+	defer a.cacheFolderMu.Unlock()
+	if a.cacheFolderAccount == accountHash && a.cacheFolderID == id {
+		a.cacheFolderAccount = ""
+		a.cacheFolderID = 0
+	}
+}
+
 // tokenResetThrottled: 播放失败清缓存重登是否已被限流（1 分钟最多触发一次）
 func tokenResetThrottled(cacheData map[string]any) bool {
 	if ltr, ok := cacheData["lastTokenResetTime"].(float64); ok {
@@ -114,6 +144,10 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	if v, ok := a.cfg.Config()["cache_folder_id"].(float64); ok && int64(v) > 0 {
 		cacheFolderId = int64(v)
 		manualCacheFolder = true
+	} else if id := a.cachedCacheFolderID(currentHash); id > 0 {
+		// 命中缓存直接用，跳过 createFolder 撞同名冲突后的列根目录查找
+		cacheFolderId = id
+		cacheFolderInfo2 = map[string]any{"FileId": float64(id)}
 	} else {
 		actionResult = driver.createFolder(0, "__缓存目录_无视即可_24h自动清理__123Pan-Unlimited-WebDAV", true)
 		if isFinish, _ := actionResult["isFinish"].(bool); !isFinish {
@@ -124,11 +158,17 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 		cacheFolderInfo2, _ = cacheFolderInfo["Info"].(map[string]any)
 		if fid, ok := cacheFolderInfo2["FileId"].(float64); ok {
 			cacheFolderId = int64(fid)
+			a.storeCacheFolderID(currentHash, cacheFolderId)
 		}
 	}
 
 	actionResult = driver.uploadFile(etag, name, cacheFolderId, size, true)
 	if isFinish, _ := actionResult["isFinish"].(bool); !isFinish {
+		if !manualCacheFolder {
+			// 自动目录可能已被删（24h 清理/手动删）：失效缓存，
+			// getFileURL 的重试会重新查找/创建，不再对着死目录秒传
+			a.clearCacheFolderID(currentHash, cacheFolderId)
+		}
 		if manualCacheFolder {
 			log.Printf("[播放] 秒传上传失败(缓存目录 fileId=%d 可能已失效，请到管理页面重新选择缓存目录): %s: %v", cacheFolderId, name, actionResult["message"])
 		} else {
@@ -194,6 +234,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 				log.Printf("[播放] 24h清理删除缓存目录失败: %v", actionResult["message"])
 			} else {
 				log.Printf("[播放] 24h清理：已彻底删除缓存目录 fileId=%d", cacheFolderId)
+				a.clearCacheFolderID(currentHash, cacheFolderId)
 			}
 		}
 		if !cleanupFailed {
