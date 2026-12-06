@@ -272,11 +272,19 @@ func (p *EmbyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	lp := strings.ToLower(r.URL.Path)
+	// /emby 前缀与无前缀是同一组 Emby 接口，拦截规则必须一致，
+	// 否则邀请用户加个前缀就能绕过本地/外部媒体的管理员限制。
+	mp := lp
+	if strings.HasPrefix(mp, "/emby/") {
+		mp = strings.TrimPrefix(mp, "/emby")
+	}
 	switch {
-	case strings.HasSuffix(lp, "/playbackinfo") && r.Method == http.MethodPost:
+	case strings.HasSuffix(mp, "/playbackinfo") && (r.Method == http.MethodPost || r.Method == http.MethodGet):
 		p.handlePlaybackInfo(w, r)
-	case strings.HasPrefix(lp, "/videos/") && (strings.Contains(lp, "/stream") || strings.Contains(lp, "/original")):
+	case strings.HasPrefix(mp, "/videos/") && (strings.Contains(mp, "/stream") || strings.Contains(mp, "/original")):
 		p.handleStream(w, r)
+	case gatedPlaybackKind(mp) != "":
+		p.handleGatedPlayback(w, r, mp)
 	default:
 		p.rp.ServeHTTP(w, r)
 	}
@@ -348,7 +356,14 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 
 	if resp.StatusCode == http.StatusOK {
-		if rewritten, err := p.rewritePlaybackInfo(raw, r); err == nil {
+		rewritten, blocked, err := p.rewritePlaybackInfo(raw, r)
+		if blocked {
+			// 邀请用户请求本地/外部媒体（或已到期）：不回 MediaSources，
+			// 避免把本地路径/外部直链泄露给无权播放的人。
+			http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
+			return
+		}
+		if err == nil {
 			raw = rewritten
 		} else {
 			log.Printf("[反代] PlaybackInfo 改写失败，原样返回: %v", err)
@@ -381,35 +396,56 @@ func isHopHeader(k string) bool {
 	return false
 }
 
-// rewritePlaybackInfo 强制直链直连：把每个 MediaSource 改成 DirectPlay，
-// 并把 DirectStreamUrl 指向反代的 /videos/{id}/stream，带 uid + 签名。
-func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request) ([]byte, error) {
+// rewritePlaybackInfo 按媒体来源分流：
+//   - 本项目 STRM：强制直链直连，DirectStreamUrl 指向反代带 uid+签名的地址；
+//   - 本地文件/外部 STRM：只有管理员能播，原样返回让 Emby 正常处理；
+//     邀请用户直接拦截（blocked），不泄露本地路径/外部直链；
+//   - 到期/撤销用户一律拦截。
+//
+// 返回 blocked=true 时调用方回 403 且不透传上游响应。
+func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request) ([]byte, bool, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	sources, ok := payload["MediaSources"].([]any)
 	if !ok || len(sources) == 0 {
-		return nil, fmt.Errorf("响应中没有 MediaSources")
+		return nil, false, fmt.Errorf("响应中没有 MediaSources")
 	}
-	uid, tok := p.identity(r)
+	uid, _ := p.identity(r)
 	if uid == "" {
 		// 没有身份就不改写，避免把直链暴露给未认证请求
-		return nil, fmt.Errorf("未能识别请求用户")
+		return nil, false, fmt.Errorf("未能识别请求用户")
 	}
-	_ = tok
+	inv, inactive := p.lookupPlayUser(uid)
+	if inactive {
+		return nil, true, nil
+	}
 	exp := time.Now().Add(p.opt.LinkTTL).Unix()
 
-	for i, s := range sources {
+	kept := make([]any, 0, len(sources))
+	changed := false
+	for _, s := range sources {
 		ms, ok := s.(map[string]any)
 		if !ok {
 			continue
 		}
 		itemID, _ := ms["ItemId"].(string)
-		msID, _ := ms["Id"].(string)
 		if itemID == "" {
 			itemID = pathBaseItemID(r.URL.Path)
 		}
+		msPath, _ := ms["Path"].(string)
+		if p.classifySource(itemID, msPath) != mediaProject {
+			if inv != nil {
+				// 邀请用户：本地/外部来源直接剔除，全部剔除则拦截
+				changed = true
+				continue
+			}
+			// 管理员：本地/外部来源原样保留，Emby 正常播（含转码）
+			kept = append(kept, ms)
+			continue
+		}
+		msID, _ := ms["Id"].(string)
 		ms["SupportsDirectPlay"] = true
 		ms["SupportsDirectStream"] = false
 		ms["SupportsTranscoding"] = false
@@ -425,10 +461,149 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request) ([]byte, er
 		ms["DirectStreamUrl"] = dsu
 		ms["Path"] = p.publicBaseForRequest(r) + dsu
 		ms["Protocol"] = "Http"
-		sources[i] = ms
+		kept = append(kept, ms)
+		changed = true
 	}
-	payload["MediaSources"] = sources
-	return json.Marshal(payload)
+	if len(kept) == 0 {
+		return nil, true, nil
+	}
+	if !changed {
+		// 管理员播本地/外部媒体：原样返回
+		return raw, false, nil
+	}
+	payload["MediaSources"] = kept
+	out, err := json.Marshal(payload)
+	return out, false, err
+}
+
+// ---------- 媒体来源分类与播放权限 ----------
+
+type mediaKind int
+
+const (
+	mediaUnknown   mediaKind = iota
+	mediaProject             // 本项目 STRM（新签名/旧无签名）
+	mediaAdminOnly           // 本地文件或别的软件生成的 STRM
+)
+
+// lookupPlayUser 区分邀请用户（已绑定且有效）、到期/撤销（inactive，必须拒绝）
+// 与管理员（从未绑定邀请码）。
+func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
+	inv, err := p.app.invites.ActiveByEmbyUser(uid)
+	if err == nil {
+		return inv, false
+	}
+	if errors.Is(err, errInviteNotActive) {
+		return nil, true
+	}
+	return nil, false
+}
+
+// classifyContent 判断 STRM 内容是不是本项目格式。
+func (p *EmbyProxy) classifyContent(content string) mediaKind {
+	content = strings.TrimSpace(content)
+	if _, err := parsePlayRef(content); err == nil {
+		return mediaProject
+	}
+	if _, err := p.parseLegacyPlayRef(content); err == nil {
+		return mediaProject
+	}
+	return mediaAdminOnly
+}
+
+// classifyItem 按 Emby 条目路径分类，并返回本项目 STRM 的内容（供解析直链）。
+func (p *EmbyProxy) classifyItem(itemID string) (mediaKind, string) {
+	embyPath, err := p.client.ItemPath(itemID)
+	if err != nil {
+		log.Printf("[播放] 查询条目路径失败 item=%s: %v", itemID, err)
+		return mediaUnknown, ""
+	}
+	return p.classifyPath(embyPath)
+}
+
+// classifyPath 按路径/链接分类：.strm 读内容判断，http 链接看是不是本项目
+// 格式，其余（本地文件）一律管理员专属。
+func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
+	embyPath = strings.TrimSpace(embyPath)
+	if embyPath == "" {
+		return mediaUnknown, ""
+	}
+	if strings.HasPrefix(embyPath, "http://") || strings.HasPrefix(embyPath, "https://") {
+		if p.classifyContent(embyPath) == mediaProject {
+			return mediaProject, embyPath
+		}
+		return mediaAdminOnly, ""
+	}
+	if !strings.HasSuffix(strings.ToLower(embyPath), ".strm") {
+		return mediaAdminOnly, ""
+	}
+	content, err := p.strmContentForPath(embyPath)
+	if err != nil {
+		log.Printf("[播放] 读取 STRM 失败 path=%s: %v", embyPath, err)
+		return mediaUnknown, ""
+	}
+	if p.classifyContent(content) == mediaProject {
+		return mediaProject, content
+	}
+	return mediaAdminOnly, ""
+}
+
+// classifySource 给 PlaybackInfo 的单个 MediaSource 分类：先看来源 Path，
+// 判断不了再查条目路径。
+func (p *EmbyProxy) classifySource(itemID, msPath string) mediaKind {
+	if kind, _ := p.classifyPath(msPath); kind != mediaUnknown {
+		return kind
+	}
+	kind, _ := p.classifyItem(itemID)
+	return kind
+}
+
+// gatedPlaybackKind 识别 stream 之外同样能拿到媒体的路径：
+// 转码/HLS、下载/文件、字幕。返回类别，空串表示不拦截。
+func gatedPlaybackKind(mp string) string {
+	switch {
+	case strings.HasPrefix(mp, "/videos/") && strings.Contains(mp, "/subtitles/"):
+		return "subtitle"
+	case strings.HasPrefix(mp, "/videos/") &&
+		(strings.HasSuffix(mp, ".m3u8") || strings.Contains(mp, "/hls/") || strings.Contains(mp, "/master.m3u8")):
+		return "transcode"
+	case strings.HasPrefix(mp, "/items/") && (strings.HasSuffix(mp, "/download") || strings.HasSuffix(mp, "/file")):
+		return "download"
+	}
+	return ""
+}
+
+// handleGatedPlayback 守住转码/下载/字幕等旁路：
+// 本地/外部媒体只有管理员能经这些路径拿到；邀请用户下载本项目 STRM 会
+// 泄露签名链接、转码会让 Emby 借项目账号拉流，同样拒绝（字幕除外）。
+// 到期/撤销一律拒绝。无身份请求透传给 Emby 自己鉴权。
+func (p *EmbyProxy) handleGatedPlayback(w http.ResponseWriter, r *http.Request, mp string) {
+	kind := gatedPlaybackKind(mp)
+	itemID := streamItemID(r.URL.Path)
+	if itemID == "" {
+		itemID = pathBaseItemID(r.URL.Path)
+	}
+	uid, _ := p.identity(r)
+	if uid == "" || itemID == "" {
+		p.rp.ServeHTTP(w, r)
+		return
+	}
+	inv, inactive := p.lookupPlayUser(uid)
+	if inactive {
+		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
+		return
+	}
+	if inv == nil {
+		p.rp.ServeHTTP(w, r) // 管理员放行
+		return
+	}
+	media, _ := p.classifyItem(itemID)
+	if media == mediaProject && kind == "subtitle" {
+		p.rp.ServeHTTP(w, r)
+		return
+	}
+	log.Printf("[反代] 拒绝邀请用户经 %s 访问 item=%s user=%s", kind, itemID, uid)
+	http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
 }
 
 // publicBaseForRequest 客户端实际访问反代用的地址
@@ -480,26 +655,33 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	inv, err := p.app.invites.ActiveByEmbyUser(uid)
-	if err != nil {
+	inv, inactive := p.lookupPlayUser(uid)
+	if inactive {
 		// 绑定过但已到期/撤销：必须拒绝，绝不回退项目账号（H1）
-		if errors.Is(err, errInviteNotActive) {
-			http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
-			return
-		}
-		if !p.opt.FallbackGlobal {
-			http.Error(w, "该账号未绑定邀请码，无法播放", http.StatusForbidden)
-			return
-		}
-		// 从未绑定的非邀请用户（管理员等）才允许走项目账号
-		log.Printf("[播放] 用户 %s 未绑定邀请码，使用项目账号", uid)
+		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
+		return
 	}
 
-	content, err := p.strmContent(itemID)
-	if err != nil {
-		log.Printf("[播放] 读取 STRM 失败 item=%s: %v", itemID, err)
-		http.Error(w, "媒体源不可用", http.StatusBadGateway)
+	kind, content := p.classifyItem(itemID)
+	if kind != mediaProject {
+		if inv != nil {
+			// 本地文件/外部 STRM 只有管理员能播，邀请用户拒绝
+			log.Printf("[播放] 拒绝邀请用户播放本地/外部媒体 item=%s user=%s", itemID, uid)
+			http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
+			return
+		}
+		// 管理员：不拦截，透传给 Emby 正常播（本地文件/外部直链都由 Emby 处理）
+		log.Printf("[播放] 管理员本地/外部媒体透传 item=%s user=%s", itemID, uid)
+		p.rp.ServeHTTP(w, r)
 		return
+	}
+	if inv == nil && !p.opt.FallbackGlobal {
+		// 本项目 STRM：管理员是否走项目账号仍由回退开关决定
+		http.Error(w, "该账号未绑定邀请码，无法播放", http.StatusForbidden)
+		return
+	}
+	if inv == nil {
+		log.Printf("[播放] 用户 %s 未绑定邀请码，使用项目账号", uid)
 	}
 	target, err := p.resolveCached(uid, inv, itemID, content)
 	if err != nil {
@@ -527,19 +709,6 @@ func streamItemID(p string) string {
 		}
 	}
 	return ""
-}
-
-// strmContent 通过 Emby 查条目路径 -> 映射到容器内路径 -> 读 strm 内容
-func (p *EmbyProxy) strmContent(itemID string) (string, error) {
-	embyPath, err := p.client.ItemPath(itemID)
-	if err != nil {
-		return "", err
-	}
-	content, err := p.strmContentForPath(embyPath)
-	if err != nil {
-		return "", fmt.Errorf("无法读取媒体 STRM 源文件，已拒绝使用项目账号回退播放: %v", err)
-	}
-	return content, nil
 }
 
 // mapPath 先 Clean 再做前缀匹配，并校验结果仍在映射目录内（M2，防 ../ 穿越）。
@@ -605,10 +774,8 @@ func (p *EmbyProxy) resolveFor(uid string, inv *Invite, content string) (string,
 		ref, err = p.parseLegacyPlayRef(content)
 	}
 	if err != nil {
-		// 直接就是 http 链接的情况（外部直链），原样交给客户端
-		if strings.HasPrefix(content, "http://") || strings.HasPrefix(content, "https://") {
-			return content, nil
-		}
+		// 外部直链/非本项目格式不在这里放行：管理员在 handleStream 已透传
+		// 给 Emby，邀请用户已被拒绝，走到这里一律报错防绕过。
 		return "", err
 	}
 	if inv != nil {

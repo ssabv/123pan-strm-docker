@@ -315,3 +315,172 @@ func TestOldUnsignedStrmViaProxy(t *testing.T) {
 		t.Fatalf("到期用户应 403，实际 %d", rec2.Code)
 	}
 }
+
+// 本地文件/外部 STRM 只有管理员能播：fake Emby 按 itemPath/sourcePath 返回，
+// stream/download 等上游路径回固定标记，透传成功即可识别。
+func fakeEmbyMedia(t *testing.T, itemPath, sourcePath string) *httptest.Server {
+	t.Helper()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/Users/Me", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Emby-Token") == "" {
+			w.WriteHeader(401)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"Id": "u1", "Name": "bob"})
+	})
+	mux.HandleFunc("/Items", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"Items": []any{
+			map[string]any{"Id": r.URL.Query().Get("Ids"), "Path": itemPath},
+		}})
+	})
+	mux.HandleFunc("/Items/item1/PlaybackInfo", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"MediaSources": []any{map[string]any{
+				"Id": "ms1", "ItemId": "item1", "Name": "movie",
+				"Path":                sourcePath,
+				"SupportsDirectPlay":  true,
+				"SupportsTranscoding": true,
+				"TranscodingUrl":      "/videos/item1/master.m3u8",
+			}},
+		})
+	})
+	upstream := func(w http.ResponseWriter, r *http.Request) { w.Write([]byte("emby-upstream")) }
+	mux.HandleFunc("/videos/item1/stream", upstream)
+	mux.HandleFunc("/videos/item1/master.m3u8", upstream)
+	mux.HandleFunc("/Items/item1/Download", upstream)
+	return httptest.NewServer(mux)
+}
+
+func bindInviteU1(t *testing.T, p *EmbyProxy) {
+	t.Helper()
+	codes, _ := p.app.invites.CreateInvites(1, 0, "")
+	inv, token, _ := p.app.invites.Reserve(codes[0]["code"].(string))
+	if err := p.app.invites.Finalize(inv.ID, token, "u1", "bob", "pan", "sec", 0); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func streamReq(p *EmbyProxy) *http.Request {
+	exp := time.Now().Add(time.Hour).Unix()
+	sig := p.app.invites.Sign("u1", "item1", strconv.FormatInt(exp, 10))
+	req := httptest.NewRequest(http.MethodGet, "/videos/item1/stream?u=u1&e="+strconv.FormatInt(exp, 10)+"&s="+sig, nil)
+	req.Header.Set("X-Emby-Token", "usertoken")
+	return req
+}
+
+func TestLocalAndExternalAdminOnly(t *testing.T) {
+	// 外部 STRM 文件
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "strm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	extURL := "https://other.example.com/movie.mkv"
+	if err := os.WriteFile(filepath.Join(dir, "strm", "movie.strm"), []byte(extURL), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name       string
+		itemPath   string
+		sourcePath string
+	}{
+		{"本地文件", "/media/movies/movie.mkv", "/media/movies/movie.mkv"},
+		{"外部STRM", "/media/strm/movie.strm", extURL},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			srv := fakeEmbyMedia(t, c.itemPath, c.sourcePath)
+			defer srv.Close()
+
+			// 管理员（未绑定、回退开关关）：stream 透传、PlaybackInfo 原样、下载放行
+			p := newTestProxy(t, srv.URL)
+			p.opt.FallbackGlobal = false
+			p.opt.PathMaps = [][2]string{{"/media/strm", filepath.Join(dir, "strm")}}
+			rec := httptest.NewRecorder()
+			p.ServeHTTP(rec, streamReq(p))
+			if rec.Code != 200 || rec.Body.String() != "emby-upstream" {
+				t.Fatalf("管理员 stream 应透传，实际 %d: %s", rec.Code, rec.Body.String())
+			}
+			req := httptest.NewRequest(http.MethodPost, "/Items/item1/PlaybackInfo", nil)
+			req.Header.Set("X-Emby-Token", "usertoken")
+			rec = httptest.NewRecorder()
+			p.ServeHTTP(rec, req)
+			if rec.Code != 200 || !strings.Contains(rec.Body.String(), c.sourcePath) ||
+				!strings.Contains(rec.Body.String(), "TranscodingUrl") {
+				t.Fatalf("管理员 PlaybackInfo 应原样返回，实际 %d: %s", rec.Code, rec.Body.String())
+			}
+			req = httptest.NewRequest(http.MethodGet, "/Items/item1/Download", nil)
+			req.Header.Set("X-Emby-Token", "usertoken")
+			rec = httptest.NewRecorder()
+			p.ServeHTTP(rec, req)
+			if rec.Code != 200 {
+				t.Fatalf("管理员下载应放行，实际 %d", rec.Code)
+			}
+
+			// 邀请用户：stream/PlaybackInfo(GET+POST)/下载/转码 全拒绝且不泄露路径
+			bindInviteU1(t, p)
+			rec = httptest.NewRecorder()
+			p.ServeHTTP(rec, streamReq(p))
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("邀请用户 stream 应 403，实际 %d: %s", rec.Code, rec.Body.String())
+			}
+			for _, method := range []string{http.MethodPost, http.MethodGet} {
+				req = httptest.NewRequest(method, "/Items/item1/PlaybackInfo", nil)
+				req.Header.Set("X-Emby-Token", "usertoken")
+				rec = httptest.NewRecorder()
+				p.ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), c.sourcePath) {
+					t.Fatalf("邀请用户 %s PlaybackInfo 应 403 且不泄露，实际 %d: %s", method, rec.Code, rec.Body.String())
+				}
+			}
+			for _, path := range []string{"/Items/item1/Download", "/videos/item1/master.m3u8", "/emby/Items/item1/Download"} {
+				req = httptest.NewRequest(http.MethodGet, path, nil)
+				req.Header.Set("X-Emby-Token", "usertoken")
+				rec = httptest.NewRecorder()
+				p.ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("邀请用户 %s 应 403，实际 %d", path, rec.Code)
+				}
+			}
+		})
+	}
+}
+
+// 本项目 STRM 不受影响：邀请用户照常 302 解析，下载仍拒绝防泄露签名链接。
+func TestProjectStrmUnaffectedByAdminOnlyRule(t *testing.T) {
+	srv := fakeEmbyMedia(t, "/media/strm/movie.strm", "http://strm.local/play/123/abcdef/1000/movie.mkv")
+	defer srv.Close()
+	p := newTestProxy(t, srv.URL)
+	p.opt.FallbackGlobal = false
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "strm"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	content := "http://strm.local/play/123/abcdef/1000/movie.mkv"
+	if err := os.WriteFile(filepath.Join(dir, "strm", "movie.strm"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p.opt.PathMaps = [][2]string{{"/media/strm", filepath.Join(dir, "strm")}}
+	p.resolver = &stubResolver{url: "https://cdn.example.com/real.mkv"}
+	bindInviteU1(t, p)
+
+	rec := httptest.NewRecorder()
+	p.ServeHTTP(rec, streamReq(p))
+	if rec.Code != http.StatusFound {
+		t.Fatalf("邀请用户本项目 STRM 应 302，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/Items/item1/PlaybackInfo", nil)
+	req.Header.Set("X-Emby-Token", "usertoken")
+	rec = httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "DirectStreamUrl") {
+		t.Fatalf("邀请用户本项目 PlaybackInfo 应改写直链，实际 %d: %s", rec.Code, rec.Body.String())
+	}
+	req = httptest.NewRequest(http.MethodGet, "/Items/item1/Download", nil)
+	req.Header.Set("X-Emby-Token", "usertoken")
+	rec = httptest.NewRecorder()
+	p.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("邀请用户下载本项目 STRM 应 403，实际 %d", rec.Code)
+	}
+}
