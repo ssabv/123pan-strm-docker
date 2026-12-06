@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"compress/gzip"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -252,13 +251,8 @@ type EmbyProxy struct {
 
 	// token→uid 短缓存（60 秒）：PlaybackInfo/stream/详情连续请求
 	// 不再每次向 Emby 查 Sessions/Users。key 只存 token 哈希。
-	identCache *identityCache
-}
-
-// identityCache 锁和 map 同一个对象：热更新新旧实例共享时不会两把锁操作同一 map。
-type identityCache struct {
-	mu      sync.Mutex
-	entries map[string]identCacheEntry
+	identMu    sync.Mutex
+	identCache map[string]identCacheEntry
 }
 
 type identCacheEntry struct {
@@ -275,12 +269,9 @@ func identityCacheKey(tok string) string {
 }
 
 func (p *EmbyProxy) cachedIdentity(tok string) (uid string, strong, ok bool) {
-	if p.identCache == nil {
-		return "", false, false
-	}
-	p.identCache.mu.Lock()
-	defer p.identCache.mu.Unlock()
-	e, hit := p.identCache.entries[identityCacheKey(tok)]
+	p.identMu.Lock()
+	defer p.identMu.Unlock()
+	e, hit := p.identCache[identityCacheKey(tok)]
 	if !hit || time.Now().After(e.exp) {
 		return "", false, false
 	}
@@ -292,18 +283,18 @@ func (p *EmbyProxy) storeIdentity(tok, uid string, strong bool) {
 	if tok == "" || uid == "" {
 		return
 	}
+	p.identMu.Lock()
+	defer p.identMu.Unlock()
 	if p.identCache == nil {
-		p.identCache = &identityCache{entries: map[string]identCacheEntry{}}
+		p.identCache = map[string]identCacheEntry{}
 	}
-	p.identCache.mu.Lock()
-	defer p.identCache.mu.Unlock()
 	now := time.Now()
-	for k, e := range p.identCache.entries {
+	for k, e := range p.identCache {
 		if now.After(e.exp) {
-			delete(p.identCache.entries, k)
+			delete(p.identCache, k)
 		}
 	}
-	p.identCache.entries[identityCacheKey(tok)] = identCacheEntry{uid: uid, strong: strong, exp: now.Add(identityCacheTTL)}
+	p.identCache[identityCacheKey(tok)] = identCacheEntry{uid: uid, strong: strong, exp: now.Add(identityCacheTTL)}
 }
 
 type adminCacheEntry struct {
@@ -316,7 +307,7 @@ func newEmbyProxy(app *App, opt ProxyOptions) (*EmbyProxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("EMBY_ADDR 解析失败: %w", err)
 	}
-	p := &EmbyProxy{app: app, opt: opt, client: newEmbyClient(opt.EmbyAddr, opt.EmbyAPIKey), up: target, cache: newDirectLinkCache(), prefetchSem: make(chan struct{}, 4), inflight: map[string]bool{}, identCache: &identityCache{entries: map[string]identCacheEntry{}}}
+	p := &EmbyProxy{app: app, opt: opt, client: newEmbyClient(opt.EmbyAddr, opt.EmbyAPIKey), up: target, cache: newDirectLinkCache(), prefetchSem: make(chan struct{}, 4), inflight: map[string]bool{}}
 	p.rp = httputil.NewSingleHostReverseProxy(target)
 	p.rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		log.Printf("[反代] 上游请求失败 %s %s: %s", r.Method, r.URL.Path, redactLogErr(err))
@@ -744,7 +735,6 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	copyHeaders(upReq.Header, r.Header)
-	upReq.Header.Del("Accept-Encoding") // 要改写 JSON，不能让 Emby 返回 gzip
 	upReq.Host = p.up.Host
 
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(upReq)
@@ -755,15 +745,6 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
-	if strings.Contains(resp.Header.Get("Content-Encoding"), "gzip") {
-		if zr, zerr := gzip.NewReader(bytes.NewReader(raw)); zerr == nil {
-			if plain, rerr := io.ReadAll(io.LimitReader(zr, 8<<20)); rerr == nil {
-				raw = plain
-			}
-			zr.Close()
-		}
-		resp.Header.Del("Content-Encoding")
-	}
 
 	if resp.StatusCode == http.StatusOK {
 		rewritten, blocked, err := p.rewritePlaybackInfo(raw, r, body)
@@ -1843,7 +1824,9 @@ func (a *App) reconcileProxy() error {
 			if old.cache != nil {
 				inst.cache = old.cache
 			}
+			old.identMu.Lock()
 			inst.identCache = old.identCache
+			old.identMu.Unlock()
 		}
 	}
 	if a.proxySrv != nil && a.proxyPort == opt.Port {
