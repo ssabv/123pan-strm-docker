@@ -783,10 +783,17 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		delete(ms, "TranscodingContainer")
 		// 客户端行为不一致：Web 读 DirectStreamUrl，Infuse/Fileball 等会用 Path 直连，
 		// 所以两处都换成带 uid + 签名的反代地址
-		sig := p.app.invites.Sign(uid, itemID, fmt.Sprintf("%d", exp))
+		// 管理员标记签进链接：stream 请求常不带 token，API Key 又可能
+		// 没配/配错、管理员缓存也可能过期，此时靠签名里的 adm 判定，
+		// 否则挂着邀请绑定的管理员会被当邀请用户拒绝外部 STRM。
+		adm := "0"
+		if inv == nil {
+			adm = "1"
+		}
+		sig := p.app.invites.Sign(uid, itemID, fmt.Sprintf("%d", exp), "adm="+adm)
 		// 签名已足够鉴权，Emby token 不进 URL，避免进客户端/中间层日志（M6）
-		dsu := fmt.Sprintf("/videos/%s/stream?MediaSourceId=%s&Static=true&u=%s&e=%d&s=%s",
-			url.PathEscape(itemID), url.QueryEscape(msID), url.QueryEscape(uid), exp, sig)
+		dsu := fmt.Sprintf("/videos/%s/stream?MediaSourceId=%s&Static=true&u=%s&e=%d&a=%s&s=%s",
+			url.PathEscape(itemID), url.QueryEscape(msID), url.QueryEscape(uid), exp, adm, sig)
 		ms["DirectStreamUrl"] = dsu
 		ms["Path"] = p.publicBaseForRequest(r) + dsu
 		ms["Protocol"] = "Http"
@@ -1187,6 +1194,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 
 	uid := r.URL.Query().Get("u")
 	tok := ""
+	signedAdmin := false
 	expStr := r.URL.Query().Get("e")
 	sig := r.URL.Query().Get("s")
 	if uid != "" && sig != "" {
@@ -1195,7 +1203,16 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "播放链接已过期，请重新发起播放", http.StatusForbidden)
 			return
 		}
-		if !p.app.invites.VerifySign(sig, uid, itemID, expStr) {
+		adm := r.URL.Query().Get("a")
+		verified := false
+		if adm == "0" || adm == "1" {
+			verified = p.app.invites.VerifySign(sig, uid, itemID, expStr, "adm="+adm)
+			signedAdmin = verified && adm == "1"
+		} else {
+			// 旧链接无 adm 标记，按旧签名验
+			verified = p.app.invites.VerifySign(sig, uid, itemID, expStr)
+		}
+		if !verified {
 			http.Error(w, "播放链接签名无效", http.StatusForbidden)
 			return
 		}
@@ -1211,6 +1228,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 			} else if strong || p.isEmbyAdministrator(tokUID, tok2) {
 				log.Printf("[播放] 签名 uid 与当前会话用户不一致，以当前会话为准 signed=%s session=%s", uid, tokUID)
 				uid, tok = tokUID, tok2
+				signedAdmin = false // 标记属于签名 uid，不能带给当前会话用户
 			}
 		}
 	} else {
@@ -1222,6 +1240,11 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
+	if signedAdmin {
+		// PlaybackInfo 时已确认管理员并签进链接：无 token、API Key
+		// 配错、缓存过期时也不再被邀请绑定误判。
+		inv, inactive = nil, false
+	}
 	if inactive {
 		// 绑定过但已到期/撤销：必须拒绝，绝不回退项目账号（H1）
 		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
