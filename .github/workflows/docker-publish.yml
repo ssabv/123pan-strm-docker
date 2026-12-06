@@ -47,6 +47,7 @@ jobs:
           platforms: linux/amd64,linux/arm64
           push: true
           tags: |
+            ${{ steps.meta.outputs.tags }}
             ghcr.io/${{ github.repository_owner }}/123pan-strm-docker:sha-${{ github.sha }}
             ${{ github.ref == 'refs/heads/beta' && format('ghcr.io/{0}/123pan-strm-docker:beta', github.repository_owner) || '' }}
             ${{ github.ref == 'refs/heads/main' && format('ghcr.io/{0}/123pan-strm-docker:latest', github.repository_owner) || '' }}
