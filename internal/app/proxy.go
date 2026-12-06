@@ -621,13 +621,100 @@ func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
 	return nil, false
 }
 
-// classifyContent 判断 STRM 内容：本项目格式 / 外部 http(s) 直链 / 其它。
-func (p *EmbyProxy) classifyContent(content string) mediaKind {
-	content = strings.TrimSpace(content)
-	if _, err := parsePlayRef(content); err == nil {
-		return mediaProject
+// ownPlayHostPorts 本项目 STRM 内容 URL 应指向的自有地址（host:port，
+// 端口为有效端口）：配置的 server_base、SERVER_BASE、反代公开地址，
+// 以及本机回环+管理端口。c8bcf17 照抄 MediaWarp 后只按 Emby 给的
+// 内容 URL 分类、丢了来源信息，外部软件生成的 STRM 只要内容长得像
+// /play/{id}/{etag}/{size}/{name} 就被误判本项目，邀请用户播放时
+// etag/size 被拿去用其账号秒传到邀请缓存文件夹。只认格式不够，
+// 必须主机也对得上自有服务；对不上的一律外部 STRM。
+func (p *EmbyProxy) ownPlayHostPorts() map[string]bool {
+	out := map[string]bool{}
+	add := func(base string) {
+		base = strings.TrimSpace(base)
+		if base == "" {
+			return
+		}
+		if !strings.Contains(base, "://") {
+			base = "http://" + base
+		}
+		if u, err := url.Parse(base); err == nil && u.Host != "" {
+			out[strings.ToLower(u.Hostname())+":"+effectivePort(u)] = true
+		}
 	}
-	if _, err := p.parseLegacyPlayRef(content); err == nil {
+	if p.app != nil && p.app.cfg != nil {
+		add(asString(p.app.cfg.Config()["server_base"]))
+		add(p.app.cfg.DefaultServerBase)
+		add(p.app.cfg.defaultServerBase())
+	}
+	add(p.opt.PublicBase)
+	for _, h := range []string{"127.0.0.1", "localhost", "::1"} {
+		out[h+":"+p.managementPort()] = true
+	}
+	return out
+}
+
+// managementPort 管理服务端口（本项目 /play 所在端口）。
+func (p *EmbyProxy) managementPort() string {
+	if p.app != nil && p.app.cfg != nil && p.app.cfg.DefaultPort != "" {
+		return p.app.cfg.DefaultPort
+	}
+	return "8000"
+}
+
+func effectivePort(u *url.URL) string {
+	if port := u.Port(); port != "" {
+		return port
+	}
+	if strings.EqualFold(u.Scheme, "https") {
+		return "443"
+	}
+	return "80"
+}
+
+func (p *EmbyProxy) isOwnPlayURL(content string) bool {
+	u, err := url.Parse(strings.TrimSpace(content))
+	if err != nil || u.Host == "" {
+		return false
+	}
+	return p.ownPlayHostPorts()[strings.ToLower(u.Hostname())+":"+effectivePort(u)]
+}
+
+// isProjectPlayRef 内容是本项目 /play 格式且主机是自有服务。
+// localFile=true 表示内容读自本机可读的 .strm 文件（路径映射内）：
+// 此时放宽到管理端口即可，兼容旧 IP/旧 server_base 生成的本项目
+// STRM；外部软件在别的端口生成的 /play 链接仍判外部。
+func (p *EmbyProxy) isProjectPlayRef(content string, localFile bool) bool {
+	if _, err := parsePlayRef(content); err != nil {
+		if _, err := p.parseLegacyPlayRef(content); err != nil {
+			return false
+		}
+	}
+	if p.isOwnPlayURL(content) {
+		return true
+	}
+	if !localFile {
+		return false
+	}
+	u, err := url.Parse(strings.TrimSpace(content))
+	return err == nil && u.Host != "" && effectivePort(u) == p.managementPort()
+}
+
+// classifyContent 判断 STRM 内容：本项目格式 / 外部 http(s) 直链 / 其它。
+// 内容来自 Emby MediaSources（无文件来源信息）时，/play 格式还必须
+// 指向自有 server_base，否则是外部 STRM，邀请用户拒绝、绝不秒传。
+func (p *EmbyProxy) classifyContent(content string) mediaKind {
+	return p.classifyContentFrom(content, false)
+}
+
+// classifyLocalStrmContent 内容读自本机 .strm 文件时分类（见 isProjectPlayRef）。
+func (p *EmbyProxy) classifyLocalStrmContent(content string) mediaKind {
+	return p.classifyContentFrom(content, true)
+}
+
+func (p *EmbyProxy) classifyContentFrom(content string, localFile bool) mediaKind {
+	content = strings.TrimSpace(content)
+	if p.isProjectPlayRef(content, localFile) {
 		return mediaProject
 	}
 	if u, err := url.Parse(content); err == nil && u.Host != "" &&
@@ -700,7 +787,7 @@ func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
 		return mediaUnknown, ""
 	}
 	content = strings.TrimSpace(content)
-	if kind := p.classifyContent(content); kind == mediaProject || kind == mediaExternalHTTP {
+	if kind := p.classifyLocalStrmContent(content); kind == mediaProject || kind == mediaExternalHTTP {
 		return kind, content
 	}
 	return mediaAdminOnly, ""
@@ -962,6 +1049,11 @@ func (p *EmbyProxy) resolveFor(uid string, inv *Invite, content string) (string,
 		// 外部直链/非本项目格式不在这里解析：管理员在 handleStream 已 302
 		// 到内容 URL，邀请用户已被拒绝，走到这里一律报错防绕过。
 		return "", err
+	}
+	if !p.isProjectPlayRef(content, true) {
+		// 防御纵深：外部软件的 /play 格式链接（主机不是自有 server_base、
+		// 端口也不是管理端口）绝不拿 etag/size 秒传，哪怕分类被绕过。
+		return "", errors.New("外部 STRM 不解析秒传")
 	}
 	if inv != nil {
 		return p.app.cloud.Resolve(inv, ref.Name, ref.Etag, ref.Size)
