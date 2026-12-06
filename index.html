@@ -1773,19 +1773,10 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
         <div id="spaUserResult" class="spa-codes" role="status" aria-live="polite"></div>
       </div>
       <div class="glass-card spa-wide">
-        <div class="card-header"><div class="card-icon blue" aria-hidden="true">＋</div><h2 class="card-title">生成邀请码</h2></div>
-        <div class="spa-form-grid">
-          <div class="form-group"><label class="form-label" for="spaInviteCount">数量</label><input class="vp-input" id="spaInviteCount" type="number" min="1" max="100" value="1" aria-label="邀请码数量"></div>
-          <div class="form-group"><label class="form-label" for="spaInviteDays">有效期</label><select class="vp-select" id="spaInviteDays" aria-label="邀请码有效期"><option value="0">永久</option><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option><option value="365">365 天</option></select></div>
-          <div class="form-group spa-wide"><label class="form-label" for="spaInviteNote">备注</label><input class="vp-input" id="spaInviteNote" maxlength="64" aria-label="邀请码备注" placeholder="可选"></div>
-        </div>
-        <div class="spa-form-actions"><button class="vp-btn primary" type="button" onclick="spaCreateInvites()">生成邀请码</button><button class="vp-btn secondary" type="button" onclick="spaLoadInvites()">刷新</button></div>
-        <div id="spaInviteCodes" class="spa-codes" role="status" aria-live="polite"></div>
-        <p class="spa-message" id="spaInviteMessage" role="status" aria-live="polite"></p>
-      </div>
-      <div class="glass-card spa-wide">
         <div class="card-header"><div class="card-icon purple" aria-hidden="true">☷</div><h2 class="card-title">邀请码列表</h2></div>
         <div class="spa-form-actions"><input class="vp-input" id="spaInviteSearch" aria-label="搜索邀请码、备注或用户" placeholder="搜索备注 / 用户 / 尾号"><select class="vp-select" id="spaInviteFilter" aria-label="按邀请码状态筛选"><option value="">全部状态</option><option value="unused">未使用</option><option value="claimed">已开户</option><option value="registering">注册中</option><option value="expired">已到期</option><option value="revoked">已撤销</option></select></div>
+        <div class="spa-form-actions"><button class="vp-btn secondary" type="button" onclick="spaLoadInvites()">刷新</button></div>
+        <p class="spa-message" id="spaInviteMessage" role="status" aria-live="polite"></p>
         <div class="spa-table-wrap"><table class="spa-table"><thead><tr><th>尾号</th><th>状态</th><th>备注</th><th>Emby 用户</th><th>网盘账号</th><th>到期</th><th>播放</th><th>操作</th></tr></thead><tbody id="spaInviteRows"></tbody></table></div>
       </div>
     </section>
@@ -4440,25 +4431,6 @@ function initSPA() {
   });
   document.getElementById('spaInviteSearch').addEventListener('input', spaRenderInvites);
   document.getElementById('spaInviteFilter').addEventListener('change', spaRenderInvites);
-  document.getElementById('spaInviteCodes').addEventListener('click', function(e) {
-    if (!e.currentTarget.textContent) return;
-    var box = e.currentTarget;
-    function selectInviteCodes() {
-      var selection = window.getSelection();
-      var range = document.createRange();
-      range.selectNodeContents(box);
-      selection.removeAllRanges();
-      selection.addRange(range);
-      toast('请复制已选中的邀请码', 'info');
-    }
-    if (!navigator.clipboard || !navigator.clipboard.writeText) {
-      selectInviteCodes();
-      return;
-    }
-    navigator.clipboard.writeText(box.textContent).then(function() {
-      toast('邀请码已复制', 'success');
-    }).catch(selectInviteCodes);
-  });
   window.addEventListener('hashchange', spaShowRoute);
   spaShowRoute();
 }
@@ -4706,26 +4678,6 @@ async function spaCreateUser() {
     await spaLoadInvites();
   } catch (error) {
     spaSetMessage('spaInviteMessage', '创建用户失败：' + error.message, true);
-  }
-}
-
-async function spaCreateInvites() {
-  var count = Math.max(1, Math.min(100, Math.floor(Number(document.getElementById('spaInviteCount').value) || 1)));
-  try {
-    var result = await spaRequest('/api/admin/invites', 'POST', {
-      count: count,
-      days: Number(document.getElementById('spaInviteDays').value) || 0,
-      note: document.getElementById('spaInviteNote').value.trim()
-    });
-    if (!result.ok) throw new Error(result.error || '生成失败');
-    var codes = (result.items || []).map(function(item) { return item.code; }).join('\n');
-    var box = document.getElementById('spaInviteCodes');
-    box.textContent = codes;
-    box.style.display = codes ? 'block' : 'none';
-    await spaLoadInvites();
-    spaSetMessage('spaInviteMessage', '已生成 ' + result.items.length + ' 个邀请码（公开注册默认关闭，需 INVITE_PUBLIC_REGISTER=true 才可兑换）。');
-  } catch (error) {
-    spaSetMessage('spaInviteMessage', '生成失败：' + error.message, true);
   }
 }
 

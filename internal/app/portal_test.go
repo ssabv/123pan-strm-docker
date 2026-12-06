@@ -44,30 +44,25 @@ func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
-	body := bytes.NewBufferString(`{"count":2,"days":30,"note":"群里"}`)
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/invites", body)
+	// 生成邀请码接口已删除（管理员直接创建用户），POST 应 405
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/invites", bytes.NewBufferString(`{"count":2,"days":30,"note":"群里"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("生成邀请码接口应已删除，POST 应 405，实际 %d: %s", rec.Code, rec.Body.String())
+	}
 
-	var created struct {
-		OK    bool `json:"ok"`
-		Items []struct {
-			Code string `json:"code"`
-		} `json:"items"`
+	// 旧邀请记录兼容：存量邀请码仍可校验、列表可见（只露尾号）
+	codes, err := app.invites.CreateInvites(1, 30, "群里")
+	if err != nil {
+		t.Fatalf("造存量邀请记录失败: %v", err)
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &created); err != nil {
-		t.Fatalf("解析失败: %v %s", err, rec.Body.String())
-	}
-	if !created.OK || len(created.Items) != 2 {
-		t.Fatalf("生成结果异常: %s", rec.Body.String())
-	}
-	code := created.Items[0].Code
+	code, _ := codes[0]["code"].(string)
 	if !strings.HasPrefix(code, "EMBY-") {
 		t.Fatalf("邀请码格式异常: %s", code)
 	}
 
-	// 校验接口
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodPost, "/api/invite/verify", bytes.NewBufferString(`{"code":"`+code+`"}`))
 	h.ServeHTTP(rec, req)
@@ -76,10 +71,9 @@ func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 	}
 	json.Unmarshal(rec.Body.Bytes(), &v)
 	if !v.OK {
-		t.Fatalf("邀请码应校验通过: %s", rec.Body.String())
+		t.Fatalf("存量邀请码应校验通过: %s", rec.Body.String())
 	}
 
-	// 列表里只能看到尾号，不能出现明文
 	req = httptest.NewRequest(http.MethodGet, "/api/admin/invites", nil)
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -144,12 +138,15 @@ func TestIndexServesSPA(t *testing.T) {
 		"概览", "媒体库", "归档", "邀请码", "反代设置",
 		"基础设置", "Emby 反代设置", "屏蔽客户端 UA", "预提取下一集直链",
 		"保存秒传 JSON", "已保存的秒传库", "运行日志",
-		"新建归档任务", "运行历史", "使用须知", "生成邀请码", "续 30 天",
+		"新建归档任务", "运行历史", "使用须知", "创建用户", "续 30 天",
 		"/api/archive/jobs", "/api/admin/invites", "hashchange",
 	} {
 		if !strings.Contains(body, marker) {
 			t.Fatalf("SPA 首页缺少标记 %q", marker)
 		}
+	}
+	if strings.Contains(body, "生成邀请码") || strings.Contains(body, "spaCreateInvites") {
+		t.Fatal("SPA 不应再有生成邀请码入口")
 	}
 	if strings.Contains(strings.ToLower(body), "<iframe") {
 		t.Fatal("SPA 不应使用 iframe 套旧页面")
@@ -161,17 +158,15 @@ func TestClaimRejectsBadInput(t *testing.T) {
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
-	// 先生成一个码
-	req := httptest.NewRequest(http.MethodPost, "/api/admin/invites", bytes.NewBufferString(`{"count":1,"days":0}`))
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	var created struct {
-		Items []struct {
-			Code string `json:"code"`
-		} `json:"items"`
+	// 存量邀请记录（生成接口已删，直接造一条旧记录；先触发初始化）
+	if err := app.initCommunity(); err != nil {
+		t.Fatalf("初始化失败: %v", err)
 	}
-	json.Unmarshal(rec.Body.Bytes(), &created)
-	code := created.Items[0].Code
+	codes, err := app.invites.CreateInvites(1, 0, "")
+	if err != nil {
+		t.Fatalf("造存量邀请记录失败: %v", err)
+	}
+	code, _ := codes[0]["code"].(string)
 
 	cases := []struct{ body, want string }{
 		{`{"code":"` + code + `","emby_username":"a","emby_password":"123456","pan_username":"u","pan_password":"p"}`, "2~32 位"},

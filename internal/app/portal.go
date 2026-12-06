@@ -365,26 +365,6 @@ func (a *App) handleAdminInvites(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
 		writeJSON(w, 200, map[string]any{"ok": true, "items": a.invites.List()})
-	case http.MethodPost:
-		var req struct {
-			Count int    `json:"count"`
-			Days  int    `json:"days"`
-			Note  string `json:"note"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
-			return
-		}
-		if req.Count == 0 {
-			req.Count = 1
-		}
-		codes, err := a.invites.CreateInvites(req.Count, req.Days, strings.TrimSpace(req.Note))
-		if err != nil {
-			log.Printf("[管理端] 生成邀请码失败: %v", err)
-			writeJSON(w, 200, map[string]any{"ok": false, "error": "生成邀请码失败，请检查数量与有效期"})
-			return
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "items": codes})
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
