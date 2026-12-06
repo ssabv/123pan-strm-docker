@@ -80,7 +80,38 @@ func (e *EmbyClient) do(method, path string, query url.Values, body any, authTok
 	return resp.StatusCode, nil
 }
 
-// UserByToken 用客户端自带的 Emby token 换出用户身份，这是“谁在播放”的唯一依据
+// UserByID 用客户端 token 核验指定用户：Emby 没有 /Users/Me（那是 Jellyfin 的，
+// Emby 会把 "Me" 当 Guid 解析报 500 Unrecognized Guid format），只能走 /Users/{Id}。
+// 非管理员 token 只能查自己，查别人会被 Emby 拒绝，可防伪造 UserId 提示。
+func (e *EmbyClient) UserByID(token, userID string) (*EmbyUser, error) {
+	if strings.TrimSpace(token) == "" || strings.TrimSpace(userID) == "" {
+		return nil, errors.New("缺少 Emby 访问令牌或用户 ID")
+	}
+	var u EmbyUser
+	if _, err := e.do(http.MethodGet, "/Users/"+url.PathEscape(userID), nil, nil, token, &u); err != nil {
+		return nil, err
+	}
+	if u.ID == "" {
+		return nil, errors.New("Emby 未返回用户信息")
+	}
+	return &u, nil
+}
+
+type EmbySession struct {
+	UserID   string `json:"UserId"`
+	DeviceID string `json:"DeviceId"`
+}
+
+// Sessions 用客户端 token 查会话列表（无 UserId 提示时的兜底识别）。
+func (e *EmbyClient) Sessions(token string) ([]EmbySession, error) {
+	var out []EmbySession
+	if _, err := e.do(http.MethodGet, "/Sessions", nil, nil, token, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// UserByToken 仅 Jellyfin 支持 /Users/Me，Emby 上会 500，作兼容兜底。
 func (e *EmbyClient) UserByToken(token string) (*EmbyUser, error) {
 	if strings.TrimSpace(token) == "" {
 		return nil, errors.New("缺少 Emby 访问令牌")
