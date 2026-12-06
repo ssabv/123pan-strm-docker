@@ -441,6 +441,30 @@ func sessionUserByToken(sessions []EmbySession, tok string) string {
 	return ""
 }
 
+// tokenOwnedBy 核验候选 token 确实属于 uid：服务端 API Key 直接认，
+// 否则用 API Key 查 /Sessions 按 AccessToken 精确匹配主人。匹配不到
+// 就不认管理员捷径，交回 resolveTokenIdentity 逐 token 解析。
+func (p *EmbyProxy) tokenOwnedBy(toks []string, uid string) bool {
+	if p.client == nil {
+		return false
+	}
+	for _, t := range toks {
+		if p.client.APIKey != "" && t == p.client.APIKey {
+			return true
+		}
+	}
+	sessions, err := p.client.SessionsByAPIKey()
+	if err != nil {
+		return false
+	}
+	for _, t := range toks {
+		if sameEmbyUserID(sessionUserByToken(sessions, t), uid) {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, string) {
 	uid, tok, _ := p.identityDetailed(r, body)
 	return uid, tok
@@ -457,7 +481,7 @@ func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok str
 		return "", "", false
 	}
 	hint := userIDHint(r, body)
-	if p.inAdminRoster(hint) {
+	if p.inAdminRoster(hint) && p.tokenOwnedBy(toks, hint) {
 		return hint, toks[0], true
 	}
 	// 候选按可信度排序，第一个能解析的即当前会话：不能让后面
