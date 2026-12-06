@@ -482,6 +482,7 @@ func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok str
 	}
 	hint := userIDHint(r, body)
 	if p.inAdminRoster(hint) && p.tokenOwnedBy(toks, hint) {
+		log.Printf("[播放] 身份识别成功 path=%s user=%s 方式=管理员名单 strong=true", r.URL.Path, hint)
 		return hint, toks[0], true
 	}
 	// 候选按可信度排序，第一个能解析的即当前会话：不能让后面
@@ -490,6 +491,7 @@ func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok str
 	var reasons []string
 	for _, t := range toks {
 		if u, st, reason := p.resolveTokenIdentity(t, hint); u != "" {
+			log.Printf("[播放] 身份识别成功 path=%s user=%s strong=%v hint=%s", r.URL.Path, u, st, hint)
 			return u, t, st
 		} else if reason != "" {
 			reasons = append(reasons, reason)
@@ -767,8 +769,9 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		return nil, "", fmt.Errorf("未能识别请求用户")
 	}
 	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
+	log.Printf("[播放] PlaybackInfo 开始 user=%s 角色=%s 来源数=%d", uid, playRole(inv, inactive), len(sources))
 	if inactive {
-		log.Printf("[反代] PlaybackInfo 拒绝到期/撤销用户 user=%s", uid)
+		log.Printf("[反代] PlaybackInfo 拒绝 user=%s 原因=到期/撤销", uid)
 		return nil, errInviteNotActive.Error(), nil
 	}
 	exp := time.Now().Add(p.opt.LinkTTL).Unix()
@@ -788,18 +791,22 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		msID0, _ := ms["Id"].(string)
 		msProtocol, _ := ms["Protocol"].(string)
 		kind := p.classifySource(itemID, msID0, msPath, msProtocol)
+		log.Printf("[播放] PlaybackInfo 分类 item=%s 分类=%s 角色=%s 协议=%s 来源主机=%s", itemID, kind, playRole(inv, inactive), msProtocol, urlHostOnly(msPath))
 		if kind != mediaProject && kind != mediaExternalHTTP {
 			if inv != nil {
 				// 邀请用户：本地来源直接剔除，全部剔除则拦截
+				log.Printf("[播放] PlaybackInfo 剔除来源 item=%s 分类=%s 原因=邀请用户不能播本地/未知媒体", itemID, kind)
 				changed = true
 				continue
 			}
 			// 管理员：本地来源原样保留，Emby 正常播（含转码）
+			log.Printf("[播放] PlaybackInfo 保留来源 item=%s 分类=%s 原因=管理员本地透传", itemID, kind)
 			kept = append(kept, ms)
 			continue
 		}
 		if kind == mediaExternalHTTP && inv != nil {
 			// 外部 STRM 只有管理员能播：邀请用户剔除，不泄露外部直链
+			log.Printf("[播放] PlaybackInfo 剔除来源 item=%s 分类=%s 原因=邀请用户不能播外部STRM", itemID, kind)
 			changed = true
 			continue
 		}
@@ -828,9 +835,11 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		ms["Protocol"] = "Http"
 		kept = append(kept, ms)
 		changed = true
+		log.Printf("[播放] PlaybackInfo 改写直链 item=%s 分类=%s 角色=%s adm=%s", itemID, kind, playRole(inv, inactive), adm)
 	}
+	log.Printf("[播放] PlaybackInfo 完成 user=%s 角色=%s 保留来源=%d/%d 改写=%v", uid, playRole(inv, inactive), len(kept), len(sources), changed)
 	if len(kept) == 0 {
-		log.Printf("[反代] PlaybackInfo 拒绝邀请用户播放外部/本地媒体 user=%s", uid)
+		log.Printf("[反代] PlaybackInfo 拒绝 user=%s 原因=邀请用户播放外部/本地媒体", uid)
 		return nil, "该媒体仅管理员可播放", nil
 	}
 	if !changed {
@@ -852,6 +861,39 @@ const (
 	mediaExternalHTTP           // 外部 HTTP STRM：别的软件生成，内容是 http/https 直链
 	mediaAdminOnly              // 本地文件
 )
+
+// 详细播放日志辅助：只打分类/角色/目标域名，绝不打 token/key/完整直链。
+func (k mediaKind) String() string {
+	switch k {
+	case mediaProject:
+		return "本项目STRM"
+	case mediaExternalHTTP:
+		return "外部STRM"
+	case mediaAdminOnly:
+		return "本地文件"
+	default:
+		return "未知媒体"
+	}
+}
+
+func playRole(inv *Invite, inactive bool) string {
+	if inactive {
+		return "到期/撤销用户"
+	}
+	if inv != nil {
+		return "邀请用户"
+	}
+	return "管理员"
+}
+
+// urlHostOnly 只取 host:port，不带路径/查询（直链路径和参数不进日志）。
+func urlHostOnly(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Host == "" {
+		return "-"
+	}
+	return strings.ToLower(u.Host)
+}
 
 // lookupPlayUser 区分邀请用户（已绑定且有效）、到期/撤销（inactive，必须拒绝）
 // 与管理员。管理员判定优先看 Emby Policy.IsAdministrator：本人是管理员时
@@ -1107,6 +1149,7 @@ func (p *EmbyProxy) classifyItemSource(itemID, msID string) (mediaKind, string) 
 		return mediaUnknown, ""
 	}
 	if !strings.HasSuffix(strings.ToLower(item.Path), ".strm") {
+		log.Printf("[播放] 媒体分类 item=%s 分类=%s 依据=条目路径非STRM", itemID, mediaAdminOnly)
 		return mediaAdminOnly, "" // 本地文件，MediaWarp 同样透传 Emby
 	}
 	var picked *EmbyMediaSource
@@ -1123,6 +1166,7 @@ func (p *EmbyProxy) classifyItemSource(itemID, msID string) (mediaKind, string) 
 	if picked != nil && (strings.EqualFold(picked.Protocol, "Http") ||
 		strings.HasPrefix(picked.Path, "http://") || strings.HasPrefix(picked.Path, "https://")) {
 		if kind := p.classifyContent(picked.Path); kind == mediaProject || kind == mediaExternalHTTP {
+			log.Printf("[播放] 媒体分类 item=%s 分类=%s 依据=Emby媒体源 内容主机=%s", itemID, kind, urlHostOnly(picked.Path))
 			return kind, strings.TrimSpace(picked.Path)
 		}
 	}
@@ -1210,20 +1254,25 @@ func (p *EmbyProxy) handleGatedPlayback(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
+	log.Printf("[播放] 旁路请求 kind=%s item=%s user=%s 角色=%s", kind, itemID, uid, playRole(inv, inactive))
 	if inactive {
+		log.Printf("[播放] 旁路拒绝 kind=%s item=%s user=%s 原因=到期/撤销", kind, itemID, uid)
 		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
 		return
 	}
 	if inv == nil {
+		log.Printf("[播放] 旁路放行 kind=%s item=%s user=%s 原因=管理员", kind, itemID, uid)
 		p.rp.ServeHTTP(w, r) // 管理员放行
 		return
 	}
 	media, _ := p.classifyItem(itemID)
+	log.Printf("[播放] 旁路分类 kind=%s item=%s user=%s 分类=%s", kind, itemID, uid, media)
 	if media == mediaProject && kind == "subtitle" {
+		log.Printf("[播放] 旁路放行 kind=%s item=%s user=%s 原因=本项目STRM字幕", kind, itemID, uid)
 		p.rp.ServeHTTP(w, r)
 		return
 	}
-	log.Printf("[反代] 拒绝邀请用户经 %s 访问 item=%s user=%s", kind, itemID, uid)
+	log.Printf("[反代] 旁路拒绝 kind=%s item=%s user=%s 原因=邀请用户不能经旁路访问%s", kind, itemID, uid, media)
 	http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
 }
 
@@ -1260,6 +1309,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	uid := r.URL.Query().Get("u")
+	log.Printf("[播放] stream 开始 item=%s 签名用户=%s 带签名=%v", itemID, uid, r.URL.Query().Get("s") != "")
 	tok := ""
 	signedAdmin := false
 	expStr := r.URL.Query().Get("e")
@@ -1267,6 +1317,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	if uid != "" && sig != "" {
 		exp, _ := strconv.ParseInt(expStr, 10, 64)
 		if exp < time.Now().Unix() {
+			log.Printf("[播放] stream 拒绝 item=%s user=%s 原因=播放链接已过期", itemID, uid)
 			http.Error(w, "播放链接已过期，请重新发起播放", http.StatusForbidden)
 			return
 		}
@@ -1280,6 +1331,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 			verified = p.app.invites.VerifySign(sig, uid, itemID, expStr)
 		}
 		if !verified {
+			log.Printf("[播放] stream 拒绝 item=%s user=%s 原因=播放链接签名无效", itemID, uid)
 			http.Error(w, "播放链接签名无效", http.StatusForbidden)
 			return
 		}
@@ -1302,6 +1354,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		uid, tok = p.identity(r)
 	}
 	if uid == "" {
+		log.Printf("[播放] stream 拒绝 item=%s 原因=无法识别播放用户", itemID)
 		http.Error(w, "无法识别播放用户", http.StatusUnauthorized)
 		return
 	}
@@ -1312,8 +1365,10 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		// 配错、缓存过期时也不再被邀请绑定误判。
 		inv, inactive = nil, false
 	}
+	log.Printf("[播放] stream 身份 item=%s user=%s 角色=%s 签名管理员=%v", itemID, uid, playRole(inv, inactive), signedAdmin)
 	if inactive {
 		// 绑定过但已到期/撤销：必须拒绝，绝不回退项目账号（H1）
+		log.Printf("[播放] stream 拒绝 item=%s user=%s 原因=到期/撤销", itemID, uid)
 		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
 		return
 	}
@@ -1325,6 +1380,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	kind, content := p.classifyItemSource(itemID, msID)
+	log.Printf("[播放] stream 分类 item=%s user=%s 角色=%s 分类=%s 内容主机=%s", itemID, uid, playRole(inv, inactive), kind, urlHostOnly(content))
 	if kind == mediaExternalHTTP {
 		if inv != nil {
 			// 外部 STRM 只有管理员能播，邀请用户拒绝且不泄露直链
@@ -1335,7 +1391,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		// 管理员：照 MediaWarp VideosHandler 302 到 STRM 内容 URL，客户端
 		// 直连源站，不走 Emby 中转。外部 STRM 常指向局域网 Alist/OpenList，
 		// 不做内网地址拒绝（MediaWarp 也不拦；仅管理员可达，邀请已拒绝）。
-		log.Printf("[播放] 外部 STRM 302 item=%s user=%s", itemID, uid)
+		log.Printf("[播放] 外部 STRM 302 item=%s user=%s 目标域名=%s", itemID, uid, urlHostOnly(content))
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, content, http.StatusFound)
 		return
@@ -1354,6 +1410,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 	if inv == nil && !p.opt.FallbackGlobal {
 		// 本项目 STRM：管理员是否走项目账号仍由回退开关决定
+		log.Printf("[播放] stream 拒绝 item=%s user=%s 原因=管理员未绑定且项目账号回退关闭", itemID, uid)
 		http.Error(w, "该账号未绑定邀请码，无法播放", http.StatusForbidden)
 		return
 	}
@@ -1375,8 +1432,8 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	if inv != nil {
 		p.prefetchNext(uid, itemID)
 	}
-	// 日志不打直链（M6）
-	log.Printf("[播放] 302 item=%s user=%s", itemID, uid)
+	// 日志只打目标域名，不打完整直链（M6）
+	log.Printf("[播放] 302 item=%s user=%s 分类=%s 角色=%s 目标域名=%s", itemID, uid, kind, playRole(inv, inactive), urlHostOnly(target))
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, target, http.StatusFound)
 }
