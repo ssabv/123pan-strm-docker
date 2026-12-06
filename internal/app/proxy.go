@@ -240,6 +240,14 @@ type EmbyProxy struct {
 	inflightMu   sync.Mutex
 	inflight     map[string]bool
 	prefetchDone chan struct{} // 仅测试同步用
+
+	adminMu    sync.Mutex
+	adminCache map[string]adminCacheEntry
+}
+
+type adminCacheEntry struct {
+	isAdmin bool
+	expires time.Time
 }
 
 func newEmbyProxy(app *App, opt ProxyOptions) (*EmbyProxy, error) {
@@ -526,7 +534,7 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 	if !ok || len(sources) == 0 {
 		return nil, false, fmt.Errorf("响应中没有 MediaSources")
 	}
-	uid, _ := p.identityWithBody(r, reqBody)
+	uid, tok := p.identityWithBody(r, reqBody)
 	if uid == "" {
 		// 身份识别失败时绝不能原样返回外部/本地来源：原样返回等于让
 		// Emby 中转播放并泄露外部直链，邀请用户反而能播。直接拦截；
@@ -549,7 +557,7 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		}
 		return nil, false, fmt.Errorf("未能识别请求用户")
 	}
-	inv, inactive := p.lookupPlayUser(uid)
+	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
 	if inactive {
 		return nil, true, nil
 	}
@@ -628,10 +636,19 @@ const (
 )
 
 // lookupPlayUser 区分邀请用户（已绑定且有效）、到期/撤销（inactive，必须拒绝）
-// 与管理员（从未绑定邀请码）。
+// 与管理员。管理员判定优先看 Emby Policy.IsAdministrator：本人是管理员时
+// 即使账号上挂着邀请绑定记录（测试绑定/误存 Guid/到期记录）也按管理员放行，
+// 不能显示“邀请用户拒绝”。查不到管理员标记时才回退旧规则（未绑定=管理员）。
 func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
+	return p.lookupPlayUserWithToken(uid, "")
+}
+
+func (p *EmbyProxy) lookupPlayUserWithToken(uid, tok string) (inv *Invite, inactive bool) {
 	if !p.app.communityAvailable() {
 		return nil, true // 无法区分管理员/邀请用户时拒绝，绝不全当管理员
+	}
+	if p.isEmbyAdministrator(uid, tok) {
+		return nil, false
 	}
 	inv, err := p.app.invites.ActiveByEmbyUser(uid)
 	if err == nil {
@@ -641,6 +658,38 @@ func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
 		return nil, true
 	}
 	return nil, false
+}
+
+// isEmbyAdministrator 查 Emby 用户 Policy.IsAdministrator（30 秒缓存，
+// 只缓存成功结果）。优先 API Key 查任意用户；无 API Key 时用客户端
+// token 查自己。查不到返回 false，调用方回退绑定判定，不误放邀请用户。
+func (p *EmbyProxy) isEmbyAdministrator(uid, tok string) bool {
+	if uid == "" || p.client == nil {
+		return false
+	}
+	key := normalizeEmbyUserID(uid)
+	p.adminMu.Lock()
+	if e, ok := p.adminCache[key]; ok && time.Now().Before(e.expires) {
+		p.adminMu.Unlock()
+		return e.isAdmin
+	}
+	p.adminMu.Unlock()
+
+	u, err := p.client.UserByIDAdmin(uid)
+	if err != nil && tok != "" {
+		u, err = p.client.UserByID(tok, uid)
+	}
+	if err != nil || u == nil || !sameEmbyUserID(u.ID, uid) {
+		return false
+	}
+	isAdmin := u.Policy.IsAdministrator
+	p.adminMu.Lock()
+	if p.adminCache == nil {
+		p.adminCache = map[string]adminCacheEntry{}
+	}
+	p.adminCache[key] = adminCacheEntry{isAdmin: isAdmin, expires: time.Now().Add(30 * time.Second)}
+	p.adminMu.Unlock()
+	return isAdmin
 }
 
 // ownPlayHostPorts 本项目 STRM 内容 URL 应指向的自有地址（host:port，
@@ -888,7 +937,7 @@ func (p *EmbyProxy) handleGatedPlayback(w http.ResponseWriter, r *http.Request, 
 	if itemID == "" {
 		itemID = pathBaseItemID(r.URL.Path)
 	}
-	uid, _ := p.identity(r)
+	uid, tok := p.identity(r)
 	if uid == "" || itemID == "" {
 		p.rp.ServeHTTP(w, r)
 		return
@@ -897,7 +946,7 @@ func (p *EmbyProxy) handleGatedPlayback(w http.ResponseWriter, r *http.Request, 
 		http.Error(w, "邀请码服务暂不可用，请联系管理员", http.StatusServiceUnavailable)
 		return
 	}
-	inv, inactive := p.lookupPlayUser(uid)
+	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
 	if inactive {
 		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
 		return
@@ -948,6 +997,7 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	uid := r.URL.Query().Get("u")
+	tok := ""
 	expStr := r.URL.Query().Get("e")
 	sig := r.URL.Query().Get("s")
 	if uid != "" && sig != "" {
@@ -961,14 +1011,14 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		uid, _ = p.identity(r)
+		uid, tok = p.identity(r)
 	}
 	if uid == "" {
 		http.Error(w, "无法识别播放用户", http.StatusUnauthorized)
 		return
 	}
 
-	inv, inactive := p.lookupPlayUser(uid)
+	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
 	if inactive {
 		// 绑定过但已到期/撤销：必须拒绝，绝不回退项目账号（H1）
 		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)

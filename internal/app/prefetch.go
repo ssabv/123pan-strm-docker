@@ -226,11 +226,11 @@ func (p *EmbyProxy) prefetchDetailAsync(r *http.Request, items []detailItem) {
 				p.prefetchDone <- struct{}{}
 			}
 		}()
-		uid, _ := p.identity(r)
+		uid, tok := p.identity(r)
 		if uid == "" {
 			return
 		}
-		inv, inactive := p.lookupPlayUser(uid)
+		inv, inactive := p.lookupPlayUserWithToken(uid, tok)
 		if inactive {
 			return // 到期/撤销：不提取、不回退项目账号
 		}

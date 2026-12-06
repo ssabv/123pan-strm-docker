@@ -97,6 +97,27 @@ func (e *EmbyClient) UserByID(token, userID string) (*EmbyUser, error) {
 	return &u, nil
 }
 
+// UserByIDAdmin 用服务端 API Key 查用户（含 Policy.IsAdministrator）。
+// 管理员判定必须看这个字段：管理员账号若曾被绑过邀请记录（或绑定记录
+// 误存了管理员 Guid），只按“有没有绑定”判定会把管理员当邀请用户拒绝
+// 外部 STRM。无 API Key 时报错，调用方回退旧判定。
+func (e *EmbyClient) UserByIDAdmin(userID string) (*EmbyUser, error) {
+	if strings.TrimSpace(e.APIKey) == "" {
+		return nil, errors.New("未配置 Emby API Key")
+	}
+	if strings.TrimSpace(userID) == "" {
+		return nil, errors.New("缺少用户 ID")
+	}
+	var u EmbyUser
+	if _, err := e.do(http.MethodGet, "/Users/"+url.PathEscape(userID), nil, nil, "", &u); err != nil {
+		return nil, err
+	}
+	if u.ID == "" {
+		return nil, errors.New("Emby 未返回用户信息")
+	}
+	return &u, nil
+}
+
 type EmbySession struct {
 	UserID      string `json:"UserId"`
 	DeviceID    string `json:"DeviceId"`
