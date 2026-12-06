@@ -786,9 +786,8 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 		cfg := a.cfg.Config()
 		fastMode := asString(cfg["mode"]) == "fast"
 		url := a.resolveProjectPlayURL(name, asString(fm["etag"]), firstInt64(fm, "size"), fastMode)
-		if url == "" {
-			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("failed"))
+		if isPlaceholderPlayURL(url) {
+			writeJSON(w, 502, map[string]any{"ok": false, "error": "播放直链解析失败"})
 			return
 		}
 		http.Redirect(w, r, url, http.StatusFound)
@@ -840,9 +839,8 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 		cfg := a.cfg.Config()
 		fastMode := asString(cfg["mode"]) == "fast"
 		url := a.resolveProjectPlayURL(filename, etag, size, fastMode)
-		if url == "" {
-			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte("failed"))
+		if isPlaceholderPlayURL(url) {
+			writeJSON(w, 502, map[string]any{"ok": false, "error": "播放直链解析失败"})
 			return
 		}
 		http.Redirect(w, r, url, http.StatusFound)
@@ -977,7 +975,7 @@ func (a *App) handleArchiveJobItem(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// GET /archive redirects to the SPA archive view after admin authentication.
+// GET /archive redirects to the SPA archive view (管理页不做鉴权，不开放公网).
 func (a *App) handleArchivePage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.WriteHeader(http.StatusMethodNotAllowed)

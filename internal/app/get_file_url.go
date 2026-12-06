@@ -12,6 +12,15 @@ import (
 	"time"
 )
 
+// placeholderPlayURL 是上游遗留的失败占位视频（别人的视频）。
+// 解析失败一律返回空串由调用方回 502，绝不生成/跳转这个地址；
+// 保留常量仅作防御：万一某条路径拿到它，也当失败处理。
+const placeholderPlayURL = "http://222.186.21.40:33333/NGGYU.mp4"
+
+func isPlaceholderPlayURL(u string) bool {
+	return u == "" || strings.Contains(u, "222.186.21.40:33333/NGGYU.mp4")
+}
+
 func accountHash(username, password string) string {
 	raw := username + "\n" + password
 	sum := sha256.Sum256([]byte(raw))
@@ -39,7 +48,7 @@ func tokenResetThrottled(cacheData map[string]any) bool {
 // getFileURL: 对外入口，token 失效自动清除并重试一次（1 分钟最多触发一次）
 func (a *App) getFileURL(name, etag string, size int64, fastMode bool) string {
 	url := a.getFileURLOnce(name, etag, size, fastMode)
-	if url == "" || strings.Contains(url, "222.186.21.40:33333/NGGYU.mp4") {
+	if isPlaceholderPlayURL(url) {
 		cacheData := ReadJSONFile(a.cfg.CachePath)
 		if cacheData == nil {
 			cacheData = map[string]any{}
@@ -87,8 +96,8 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	}
 	if driver.getAccessToken() == "" {
 		if !driver.doLogin(username, password) {
-			log.Printf("[播放] 登录失败，返回占位链接: %s", name)
-			return "http://222.186.21.40:33333/NGGYU.mp4"
+			log.Printf("[播放] 登录失败: %s", name)
+			return ""
 		}
 		cacheData["accessToken"] = driver.getAccessToken()
 		cacheData["tokenCreateTime"] = float64(time.Now().Unix())
@@ -109,7 +118,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 		actionResult = driver.createFolder(0, "__缓存目录_无视即可_24h自动清理__123Pan-Unlimited-WebDAV", true)
 		if isFinish, _ := actionResult["isFinish"].(bool); !isFinish {
 			log.Printf("[播放] 创建缓存目录失败: %v", actionResult["message"])
-			return "http://222.186.21.40:33333/NGGYU.mp4"
+			return ""
 		}
 		cacheFolderInfo, _ := actionResult["message"].(map[string]any)
 		cacheFolderInfo2, _ = cacheFolderInfo["Info"].(map[string]any)
@@ -125,7 +134,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 		} else {
 			log.Printf("[播放] 秒传上传失败: %s: %v", name, actionResult["message"])
 		}
-		return "http://222.186.21.40:33333/NGGYU.mp4"
+		return ""
 	}
 	fileData, _ := actionResult["message"].(map[string]any)
 	fileInfo, _ := fileData["Info"].(map[string]any)
@@ -140,7 +149,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	)
 	if isFinish, _ := actionResult["isFinish"].(bool); !isFinish {
 		log.Printf("[播放] 获取下载链接失败: %s: %v", name, actionResult["message"])
-		return "http://222.186.21.40:33333/NGGYU.mp4"
+		return ""
 	}
 	downloadLink, _ := actionResult["message"].(string)
 
@@ -151,10 +160,13 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	}
 	lastDel, _ := cacheData["lastDeleteTime"].(float64)
 	if time.Now().Unix()-int64(lastDel) > 24*60*60 {
+		// 清理失败只记日志、不更新时间戳（下次播放重试），绝不丢弃已拿到的直链
+		cleanupFailed := false
 		if manualCacheFolder {
 			// 手动指定目录：列出目录内文件并批量删除，保留目录本身
 			res := driver.listFilesSingle(cacheFolderId)
 			if e, ok := res["error"]; ok {
+				cleanupFailed = true
 				log.Printf("[播放] 24h清理列出缓存目录失败: %v", e)
 			} else {
 				fileList := []map[string]any{}
@@ -168,22 +180,26 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 				if len(fileList) > 0 {
 					actionResult = driver.deleteFile(fileList, true)
 					if isFinish, _ := actionResult["isFinish"].(bool); !isFinish {
+						cleanupFailed = true
 						log.Printf("[播放] 24h清理清空缓存目录失败: %v", actionResult["message"])
-						return "http://222.186.21.40:33333/NGGYU.mp4"
+					} else {
+						log.Printf("[播放] 24h清理：已清空缓存目录 %d 个文件 (fileId=%d)", len(fileList), cacheFolderId)
 					}
-					log.Printf("[播放] 24h清理：已清空缓存目录 %d 个文件 (fileId=%d)", len(fileList), cacheFolderId)
 				}
 			}
 		} else {
 			actionResult = driver.deleteFile([]map[string]any{cacheFolderInfo2}, true)
 			if isFinish, _ := actionResult["isFinish"].(bool); !isFinish {
+				cleanupFailed = true
 				log.Printf("[播放] 24h清理删除缓存目录失败: %v", actionResult["message"])
-				return "http://222.186.21.40:33333/NGGYU.mp4"
+			} else {
+				log.Printf("[播放] 24h清理：已彻底删除缓存目录 fileId=%d", cacheFolderId)
 			}
-			log.Printf("[播放] 24h清理：已彻底删除缓存目录 fileId=%d", cacheFolderId)
 		}
-		cacheData["lastDeleteTime"] = float64(time.Now().Unix())
-		WriteJSONFile(a.cfg.CachePath, cacheData)
+		if !cleanupFailed {
+			cacheData["lastDeleteTime"] = float64(time.Now().Unix())
+			WriteJSONFile(a.cfg.CachePath, cacheData)
+		}
 	}
 
 	// 解析跳转链接
@@ -256,6 +272,10 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	}
 
 	if finalURL != "" {
+		if isPlaceholderPlayURL(finalURL) {
+			log.Printf("[播放] 上游返回占位链接，拒绝跳转: %s", name)
+			return ""
+		}
 		if err := validateUpstreamURL(finalURL); err != nil {
 			log.Printf("[播放] 直链校验失败: %v", err)
 			return ""
@@ -272,9 +292,12 @@ func (a *App) getFileURLWithEtagCandidates(name, etag string, size int64, fastMo
 	for _, e := range candidates {
 		url := a.getFileURL(name, e, size, fastMode)
 		lastURL = url
-		if url != "" && !strings.Contains(url, "222.186.21.40:33333/NGGYU.mp4") {
+		if !isPlaceholderPlayURL(url) {
 			return url
 		}
+	}
+	if isPlaceholderPlayURL(lastURL) {
+		return ""
 	}
 	return lastURL
 }

@@ -94,7 +94,7 @@ func (p *EmbyProxy) resolveCached(uid string, inv *Invite, itemID, content strin
 // prefetchNext 后台预提取下一集直链。仅邀请用户（自己账号）触发，
 // 解析前再查一次绑定状态，到期/撤销直接放弃，绝不回退项目账号。
 func (p *EmbyProxy) prefetchNext(uid, itemID string) {
-	if !p.opt.PrefetchEnable || p.cache == nil {
+	if !p.opt.PrefetchEnable || p.cache == nil || !p.app.communityAvailable() {
 		return
 	}
 	key := uid + "\x00" + itemID
@@ -122,16 +122,14 @@ func (p *EmbyProxy) prefetchNext(uid, itemID string) {
 		if err != nil || inv == nil {
 			return
 		}
-		nextID, nextPath, err := p.client.NextEpisode(itemID)
+		nextID, _, err := p.client.NextEpisode(itemID)
 		if err != nil || nextID == "" {
 			return // 确定不了下一集：当前集已缓存，不再预提取
 		}
-		content, err := p.strmContentForPath(nextPath)
-		if err != nil {
-			log.Printf("[预提取] 读取下一集 STRM 失败 item=%s: %v", nextID, err)
-			return
-		}
-		if p.classifyLocalStrmContent(content) != mediaProject {
+		// 按 Emby 条目内容分类（主机校验），不直接读本机文件靠端口放行，
+		// 避免外部同端口 /play STRM 被预提取秒传到邀请用户缓存。
+		kind, content := p.classifyItem(nextID)
+		if kind != mediaProject {
 			return // 本地/外部媒体邀请用户不能播，不预提取（外部 /play 格式也不秒传）
 		}
 		if _, err := p.resolveCached(uid, inv, nextID, content); err != nil {
@@ -204,7 +202,7 @@ const detailPrefetchMaxItems = 30
 // 邀请用户用自己账号、管理员（未绑定）走项目账号、到期/撤销不提取不回退。
 // 只提取本项目 STRM，本地/外部媒体跳过；失败不写缓存（resolveCached 保证）。
 func (p *EmbyProxy) prefetchDetailAsync(r *http.Request, items []detailItem) {
-	if !p.opt.PrefetchEnable || p.cache == nil || len(items) == 0 {
+	if !p.opt.PrefetchEnable || p.cache == nil || len(items) == 0 || !p.app.communityAvailable() {
 		return
 	}
 	// 去重 + 限量，防大列表刷爆网盘解析
@@ -266,12 +264,9 @@ func (p *EmbyProxy) prefetchDetailAsync(r *http.Request, items []detailItem) {
 					p.prefetchSem <- struct{}{}
 					defer func() { <-p.prefetchSem }()
 				}
-				kind, content := mediaUnknown, ""
-				if it.Path != "" {
-					kind, content = p.classifyPath(it.Path)
-				} else {
-					kind, content = p.classifyItem(it.ID)
-				}
+				// 按 Emby 条目内容分类（主机校验），理由同 prefetchNext；
+				// Emby 没给 MediaSources 时 classifyItem 内部才回退读本机文件。
+				kind, content := p.classifyItem(it.ID)
 				if kind != mediaProject {
 					return // 本地/外部媒体不提取
 				}

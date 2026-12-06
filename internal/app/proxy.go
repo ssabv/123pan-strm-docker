@@ -33,6 +33,7 @@ import (
 //	PROXY_FALLBACK_GLOBAL: true                   # 从未绑定邀请码的用户（如管理员）是否走项目账号，默认开；到期/撤销永不回退
 //	PROXY_PREFETCH_ENABLE: true                   # 预提取下一集直链（按用户隔离缓存）
 //	PROXY_PREFETCH_TTL_HOURS: 2                   # 预提取直链缓存有效期（小时）
+//	PLAY_EXTRA_HOSTS: "192.168.1.50:8000,old.example.com"  # 旧 server_base 生成的本项目 STRM 主机（逗号分隔，host 或 host:port，无端口按管理端口）
 type ProxyOptions struct {
 	Enable         bool
 	Port           string
@@ -45,6 +46,7 @@ type ProxyOptions struct {
 	LinkTTL        time.Duration
 	PrefetchEnable bool
 	PrefetchTTL    time.Duration
+	PlayExtraHosts []string
 }
 
 func (c *Config) ProxyOptions() ProxyOptions {
@@ -91,6 +93,11 @@ func (c *Config) ProxyOptions() ProxyOptions {
 			opt.BlockUA = append(opt.BlockUA, strings.ToLower(ua))
 		}
 	}
+	for _, h := range strings.Split(strSetting(s, "PLAY_EXTRA_HOSTS", ""), ",") {
+		if h = strings.TrimSpace(h); h != "" {
+			opt.PlayExtraHosts = append(opt.PlayExtraHosts, h)
+		}
+	}
 
 	// 环境变量覆盖（Docker 部署时改 env 即可，不必改 settings.yaml）；
 	// 但已在管理 UI 保存过的键以 settings.yaml 为准，不再被 env 覆盖。
@@ -126,6 +133,14 @@ func (c *Config) ProxyOptions() ProxyOptions {
 		for _, ua := range strings.Split(v, ",") {
 			if ua = strings.TrimSpace(ua); ua != "" {
 				opt.BlockUA = append(opt.BlockUA, strings.ToLower(ua))
+			}
+		}
+	}
+	if v := envVal("PLAY_EXTRA_HOSTS"); v != "" {
+		opt.PlayExtraHosts = nil
+		for _, h := range strings.Split(v, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				opt.PlayExtraHosts = append(opt.PlayExtraHosts, h)
 			}
 		}
 	}
@@ -427,6 +442,10 @@ func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, stri
 // ---------- PlaybackInfo 改写 ----------
 
 func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
+	if !p.app.communityAvailable() {
+		http.Error(w, "邀请码服务暂不可用，请联系管理员", http.StatusServiceUnavailable)
+		return
+	}
 	body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 	r.Body.Close()
 
@@ -611,6 +630,9 @@ const (
 // lookupPlayUser 区分邀请用户（已绑定且有效）、到期/撤销（inactive，必须拒绝）
 // 与管理员（从未绑定邀请码）。
 func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
+	if !p.app.communityAvailable() {
+		return nil, true // 无法区分管理员/邀请用户时拒绝，绝不全当管理员
+	}
 	inv, err := p.app.invites.ActiveByEmbyUser(uid)
 	if err == nil {
 		return inv, false
@@ -622,8 +644,8 @@ func (p *EmbyProxy) lookupPlayUser(uid string) (inv *Invite, inactive bool) {
 }
 
 // ownPlayHostPorts 本项目 STRM 内容 URL 应指向的自有地址（host:port，
-// 端口为有效端口）：配置的 server_base、SERVER_BASE、反代公开地址，
-// 以及本机回环+管理端口。c8bcf17 照抄 MediaWarp 后只按 Emby 给的
+// 端口为有效端口）：配置的 server_base、SERVER_BASE、反代公开地址、
+// PLAY_EXTRA_HOSTS 显式放行的旧主机，以及本机回环+管理端口。c8bcf17 照抄 MediaWarp 后只按 Emby 给的
 // 内容 URL 分类、丢了来源信息，外部软件生成的 STRM 只要内容长得像
 // /play/{id}/{etag}/{size}/{name} 就被误判本项目，邀请用户播放时
 // etag/size 被拿去用其账号秒传到邀请缓存文件夹。只认格式不够，
@@ -648,6 +670,22 @@ func (p *EmbyProxy) ownPlayHostPorts() map[string]bool {
 		add(p.app.cfg.defaultServerBase())
 	}
 	add(p.opt.PublicBase)
+	for _, h := range p.opt.PlayExtraHosts {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			continue
+		}
+		if strings.Contains(h, "://") {
+			add(h)
+			continue
+		}
+		if host, port, err := net.SplitHostPort(h); err == nil && host != "" && port != "" {
+			out[strings.ToLower(host)+":"+port] = true
+		} else {
+			// 无端口条目按管理端口匹配（旧 STRM 多为旧 IP/域名+管理端口）
+			out[strings.ToLower(strings.Trim(h, "[]"))+":"+p.managementPort()] = true
+		}
+	}
 	for _, h := range []string{"127.0.0.1", "localhost", "::1"} {
 		out[h+":"+p.managementPort()] = true
 	}
@@ -680,15 +718,24 @@ func (p *EmbyProxy) isOwnPlayURL(content string) bool {
 	return p.ownPlayHostPorts()[strings.ToLower(u.Hostname())+":"+effectivePort(u)]
 }
 
+// isPlayFormat 内容是否长得像本项目 /play 链接（新/旧格式，不看主机）。
+func (p *EmbyProxy) isPlayFormat(content string) bool {
+	if _, err := parsePlayRef(content); err == nil {
+		return true
+	}
+	_, err := p.parseLegacyPlayRef(content)
+	return err == nil
+}
+
 // isProjectPlayRef 内容是本项目 /play 格式且主机是自有服务。
-// localFile=true 表示内容读自本机可读的 .strm 文件（路径映射内）：
-// 此时放宽到管理端口即可，兼容旧 IP/旧 server_base 生成的本项目
-// STRM；外部软件在别的端口生成的 /play 链接仍判外部。
+// 内容来自 Emby MediaSources 时必须主机对得上（server_base /
+// PLAY_EXTRA_HOSTS），同端口外部 /play 链接也判外部，绝不秒传误判。
+// localFile=true 表示内容读自本机映射目录内的 .strm 文件且 Emby
+// 没给 MediaSources：此时放宽到管理端口，兼容旧 IP/旧 server_base
+// 生成的本项目 STRM（既有兼容行为，旧 STRM 不用重新生成）。
 func (p *EmbyProxy) isProjectPlayRef(content string, localFile bool) bool {
-	if _, err := parsePlayRef(content); err != nil {
-		if _, err := p.parseLegacyPlayRef(content); err != nil {
-			return false
-		}
+	if !p.isPlayFormat(content) {
+		return false
 	}
 	if p.isOwnPlayURL(content) {
 		return true
@@ -716,6 +763,13 @@ func (p *EmbyProxy) classifyContentFrom(content string, localFile bool) mediaKin
 	content = strings.TrimSpace(content)
 	if p.isProjectPlayRef(content, localFile) {
 		return mediaProject
+	}
+	if p.isPlayFormat(content) {
+		// 格式像本项目但主机对不上：分类为外部。日志只打 host:port，
+		// 便于管理员判断是外部 STRM 还是旧 server_base 需加 PLAY_EXTRA_HOSTS。
+		if u, err := url.Parse(content); err == nil && u.Host != "" {
+			log.Printf("[播放] /play 格式 STRM 主机 %s:%s 不是自有 server_base/PLAY_EXTRA_HOSTS，按外部 STRM 处理（邀请用户拒绝）", strings.ToLower(u.Hostname()), effectivePort(u))
+		}
 	}
 	if u, err := url.Parse(content); err == nil && u.Host != "" &&
 		(strings.EqualFold(u.Scheme, "http") || strings.EqualFold(u.Scheme, "https")) {
@@ -839,6 +893,10 @@ func (p *EmbyProxy) handleGatedPlayback(w http.ResponseWriter, r *http.Request, 
 		p.rp.ServeHTTP(w, r)
 		return
 	}
+	if !p.app.communityAvailable() {
+		http.Error(w, "邀请码服务暂不可用，请联系管理员", http.StatusServiceUnavailable)
+		return
+	}
 	inv, inactive := p.lookupPlayUser(uid)
 	if inactive {
 		http.Error(w, errInviteNotActive.Error(), http.StatusForbidden)
@@ -879,6 +937,10 @@ func pathBaseItemID(p string) string {
 // ---------- 流请求 302 ----------
 
 func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
+	if !p.app.communityAvailable() {
+		http.Error(w, "邀请码服务暂不可用，请联系管理员", http.StatusServiceUnavailable)
+		return
+	}
 	itemID := streamItemID(r.URL.Path)
 	if itemID == "" {
 		http.Error(w, "缺少媒体标识", http.StatusBadRequest)
@@ -962,6 +1024,9 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 		json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "播放直链解析失败"})
 		return
+	}
+	if inv != nil {
+		p.app.invites.MarkPlayed(inv.ID)
 	}
 	// 后台预提取下一集（仅邀请用户用自己账号；到期/撤销在预提取内再查）
 	if inv != nil {
@@ -1051,18 +1116,22 @@ func (p *EmbyProxy) resolveFor(uid string, inv *Invite, content string) (string,
 		return "", err
 	}
 	if !p.isProjectPlayRef(content, true) {
-		// 防御纵深：外部软件的 /play 格式链接（主机不是自有 server_base、
-		// 端口也不是管理端口）绝不拿 etag/size 秒传，哪怕分类被绕过。
+		// 防御纵深：外部软件的 /play 格式链接（主机不是自有 server_base/
+		// PLAY_EXTRA_HOSTS 且端口不是管理端口）绝不拿 etag/size 秒传；
+		// 同端口旧主机靠分类层（Emby 内容主机校验）拦截，见 isProjectPlayRef。
 		return "", errors.New("外部 STRM 不解析秒传")
 	}
 	if inv != nil {
+		if p.app.cloud == nil {
+			return "", errors.New("邀请码服务暂不可用")
+		}
 		return p.app.cloud.Resolve(inv, ref.Name, ref.Etag, ref.Size)
 	}
 	// 项目账号
 	cfg := p.app.cfg.Config()
 	fastMode := asString(cfg["mode"]) == "fast"
 	u := p.app.getFileURLWithEtagCandidates(ref.Name, ref.Etag, ref.Size, fastMode)
-	if u == "" || strings.Contains(u, "222.186.21.40:33333/NGGYU.mp4") {
+	if isPlaceholderPlayURL(u) {
 		return "", fmt.Errorf("项目账号未能解析播放直链")
 	}
 	return u, nil
@@ -1189,6 +1258,12 @@ func (a *App) reconcileProxy() error {
 	inst, err := newEmbyProxy(a, opt)
 	if err != nil {
 		return err
+	}
+	// 热更新保留直链缓存，避免每次保存设置后详情预提取/播放重新刷 123 接口
+	if a.proxyHandler != nil {
+		if old := a.proxyHandler.cur.Load(); old != nil && old.cache != nil {
+			inst.cache = old.cache
+		}
 	}
 	if a.proxySrv != nil && a.proxyPort == opt.Port {
 		// 端口不变：原子换实例，其余设置（上游/屏蔽UA/预提取等）立即生效

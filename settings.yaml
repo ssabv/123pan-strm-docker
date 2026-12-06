@@ -30,9 +30,9 @@ WEBDAV_PORT: 8000
 
 
 # 123云盘账号（必须改成自己的；密码只存本文件，文件权限应为 0600）
-123PAN_USERNAME: "13566666666"
+123PAN_USERNAME: ""
 # 123云盘密码
-123PAN_PASSWORD: "123456"
+123PAN_PASSWORD: ""
 
 
 # 缓存目录 FileId（可选）
@@ -73,3 +73,6 @@ PROXY_FALLBACK_GLOBAL: true    # 默认开：管理员等从未绑定用户走�
 PROXY_PREFETCH_ENABLE: true
 # 预提取直链缓存有效期（小时）
 PROXY_PREFETCH_TTL_HOURS: 2
+# 旧 server_base 生成的本项目 STRM 主机（逗号分隔 host 或 host:port，无端口按管理端口）；
+# 主机对不上的 /play 格式 STRM 按外部 STRM 处理，邀请用户拒绝。例 "192.168.1.50:8000,old.example.com"
+PLAY_EXTRA_HOSTS: ""

@@ -35,31 +35,62 @@ func (a *App) initCommunity() error {
 }
 
 func (a *App) communityReady(w http.ResponseWriter) bool {
-	if err := a.initCommunity(); err != nil {
+	if err := a.initCommunity(); err != nil || a.invites == nil || a.cloud == nil {
 		log.Printf("[邀请] 初始化失败: %v", err)
-		writeJSON(w, 500, map[string]any{"ok": false, "error": "邀请码服务暂不可用，请联系管理员"})
+		writeJSON(w, 503, map[string]any{"ok": false, "error": "邀请码服务暂不可用，请联系管理员"})
 		return false
 	}
 	return true
 }
 
+// communityAvailable 邀请模块是否可用。初始化失败时 invites/cloud 为 nil，
+// 反代播放路径必须据此回 503：既不能 panic，也不能把所有人当管理员放行
+// （无法区分管理员与邀请用户）。管理页其它功能不受影响，可先修数据再重启。
+func (a *App) communityAvailable() bool {
+	return a != nil && a.invites != nil
+}
+
 // ---------- 简单限流：按 IP 限制邀请码兑换尝试 ----------
 
 type attemptLimiter struct {
-	mu   sync.Mutex
-	hits map[string][]time.Time
-	max  int
-	win  time.Duration
+	mu        sync.Mutex
+	hits      map[string][]time.Time
+	max       int
+	win       time.Duration
+	lastSweep time.Time
 }
 
 func newAttemptLimiter(max int, win time.Duration) *attemptLimiter {
 	return &attemptLimiter{hits: map[string][]time.Time{}, max: max, win: win}
 }
 
+// sweepLocked 清掉全部过期 key，避免不同 IP 的记录在进程生命周期内只增不减。
+// 调用方须持有 l.mu；大 map 时最多每分钟扫一次，避免每次请求 O(n)。
+func (l *attemptLimiter) sweepLocked(now time.Time) {
+	if len(l.hits) <= 1024 || now.Sub(l.lastSweep) < time.Minute {
+		return
+	}
+	l.lastSweep = now
+	for key, list := range l.hits {
+		kept := list[:0]
+		for _, t := range list {
+			if now.Sub(t) < l.win {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			delete(l.hits, key)
+		} else {
+			l.hits[key] = kept
+		}
+	}
+}
+
 func (l *attemptLimiter) Allow(key string) bool {
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	l.sweepLocked(now)
 	list := l.hits[key][:0]
 	for _, t := range l.hits[key] {
 		if now.Sub(t) < l.win {
@@ -79,13 +110,19 @@ func (l *attemptLimiter) Blocked(key string) bool {
 	now := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	n := 0
+	l.sweepLocked(now)
+	list := l.hits[key][:0]
 	for _, t := range l.hits[key] {
 		if now.Sub(t) < l.win {
-			n++
+			list = append(list, t)
 		}
 	}
-	return n >= l.max
+	if len(list) == 0 {
+		delete(l.hits, key)
+	} else {
+		l.hits[key] = list
+	}
+	return len(list) >= l.max
 }
 
 func (l *attemptLimiter) Record(key string) { l.Allow(key) }

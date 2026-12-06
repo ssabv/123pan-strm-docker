@@ -25,7 +25,7 @@ func (a *App) makePlayURL(base string, fileID int, etag string, size int64, file
 func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, fastMode bool) bool {
 	name := filepath.Base(asString(fileInfo["path"]))
 	url := a.getFileURLWithEtagCandidates(name, asString(fileInfo["etag"]), firstInt64(fileInfo, "size"), fastMode)
-	if url == "" || strings.Contains(url, "222.186.21.40:33333/NGGYU.mp4") {
+	if isPlaceholderPlayURL(url) {
 		log.Printf("[字幕] 获取直链失败，跳过: %s", name)
 		return false
 	}
@@ -102,6 +102,8 @@ func (a *App) generateStrmTask(libID, outputDir, serverBase string, includeSubti
 		}
 
 		count := 0
+		failed := 0
+		genErrors := []string{}
 		subtitles := 0
 		skipped := 0
 		examples := []string{}
@@ -110,13 +112,21 @@ func (a *App) generateStrmTask(libID, outputDir, serverBase string, includeSubti
 		for i, f := range videos {
 			rel := safeRelPath(f.path)
 			target := filepath.Join(outRoot, relWithoutSuffix(rel, filepath.Ext(rel))+".strm")
-			os.MkdirAll(filepath.Dir(target), 0o755)
 			fileName := filepath.Base(rel)
 			url := a.makePlayURL(serverBase, f.idx, f.etag, f.size, fileName)
-			os.WriteFile(target, []byte(url+"\n"), 0o644)
-			count++
-			if len(examples) < 10 {
-				examples = append(examples, target)
+			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+				failed++
+				genErrors = append(genErrors, "生成 STRM 失败 "+target+": "+err.Error())
+				log.Printf("[生成] STRM 写盘失败 %s: %v", target, err)
+			} else if err := os.WriteFile(target, []byte(url+"\n"), 0o644); err != nil {
+				failed++
+				genErrors = append(genErrors, "生成 STRM 失败 "+target+": "+err.Error())
+				log.Printf("[生成] STRM 写盘失败 %s: %v", target, err)
+			} else {
+				count++
+				if len(examples) < 10 {
+					examples = append(examples, target)
+				}
 			}
 			emit(map[string]any{
 				"message":  fmt.Sprintf("正在生成 %s (%d/%d)...", rel, i+1, len(videos)),
@@ -149,13 +159,15 @@ func (a *App) generateStrmTask(libID, outputDir, serverBase string, includeSubti
 
 		emit(map[string]any{"result": map[string]any{
 			"count":      count,
+			"failed":     failed,
+			"errors":     genErrors,
 			"subtitles":  subtitles,
 			"skipped":    skipped,
 			"output_dir": outRoot,
 			"examples":   examples,
 		}})
-		log.Printf("[生成] 库 %s 完成: 生成 STRM %d 个, 字幕 %d 个, 跳过 %d 个 → %s",
-			libID, count, subtitles, skipped, outRoot)
+		log.Printf("[生成] 库 %s 完成: 生成 STRM %d 个, 失败 %d 个, 字幕 %d 个, 跳过 %d 个 → %s",
+			libID, count, failed, subtitles, skipped, outRoot)
 	}
 }
 
