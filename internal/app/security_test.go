@@ -236,26 +236,8 @@ func TestXFFCannotBypassRateLimit(t *testing.T) {
 	}
 }
 
-// H5/M1: admin 失败限流 + 空密码 fail-closed + 密码只首次生成
+// H5: admin 失败限流
 func TestAdminFailClosedAndRateLimit(t *testing.T) {
-	if checkAdminAuth("admin", "", true, "") {
-		t.Fatal("管理员密码为空时空密码不应通过")
-	}
-	if checkAdminAuth("admin", "x", true, "") {
-		t.Fatal("管理员密码为空时任何密码都不应通过")
-	}
-	dir := t.TempDir()
-	pw1, created1, err := loadOrCreateAdminPassword(dir)
-	if err != nil || pw1 == "" || !created1 {
-		t.Fatalf("首次生成异常 pw=%q created=%v err=%v", pw1, created1, err)
-	}
-	pw2, created2, err := loadOrCreateAdminPassword(dir)
-	if err != nil || pw2 != pw1 || created2 {
-		t.Fatalf("二次读取不应重新生成 pw2=%q created=%v err=%v", pw2, created2, err)
-	}
-	if fi, _ := os.Stat(filepath.Join(dir, "admin_password.txt")); fi.Mode().Perm() != 0o600 {
-		t.Fatalf("管理员密码文件权限应 0600，实际 %o", fi.Mode().Perm())
-	}
 	// 失败限流：20 次错误凭据后 429
 	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)

@@ -1,5 +1,5 @@
 # 安全提示（L4）：下面所有密码/API Key 都是占位示例，部署前必须改成自己的，
-# 不要把真实密钥提交到代码仓库；管理接口已要求管理员密码（ADMIN_PASSWORD 或 data/admin_password.txt）。
+# 不要把真实密钥提交到代码仓库；管理接口已要求管理员密码（首次打开管理页设置，或老部署 ADMIN_PASSWORD）。
 # 文件夹结构示例：
 # 123Pan-Unlimited-WebDAV/
 # ├── main.exe

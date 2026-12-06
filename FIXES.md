@@ -62,3 +62,5 @@
 - 顺带修复：settings.yaml 里 `PROXY_PORT: 8097` 这类数字写法此前读不出来（靠默认值 8097 掩盖），现在正常读取。
 
 测试新增 `proxy_ui_test.go`：GET 不回 API Key 明文、保存后热启动转发+屏蔽 UA、热更新屏蔽列表、热停止、UI 设置覆盖环境变量、坏端口/地址/路径映射 400。`go test ./...`（46 个测试）、`go test -race ./internal/app/`、`go vet ./...` 通过。
+
+- **管理员首次设置**：全新安装无管理员凭据时打开管理页引导设置账号密码（哈希存 `data/admin_credentials.json`，0600），设置接口仅未设置时可用、设置后关闭；管理页概览可校验旧密码后改新密码。老版本兼容：`ADMIN_PASSWORD` 环境变量、settings.yaml/config.json 老明文、`data/admin_password.txt` 旧随机密码均继续用原密码登录不强制重设，明文来源首次校验时迁移为哈希并剥离/删除明文，其余配置不动；env 设置的密码改密码需改环境变量。

@@ -102,6 +102,9 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/invite", a.handleInvitePage)
 	mux.HandleFunc("/api/invite/verify", a.handleInviteVerify)
 	mux.HandleFunc("/api/invite/claim", a.handleInviteClaim)
+	// 首次设置管理员：仅未设置时可用，设置后接口关闭（防抢注）
+	mux.HandleFunc("/api/admin/setup", a.handleAdminSetup)
+	mux.HandleFunc("/api/admin/password", a.adminAuth(a.handleAdminChangePassword))
 	mux.HandleFunc("/admin", a.adminAuth(a.handleAdminPage))
 	mux.HandleFunc("/api/admin/stats", a.adminAuth(a.handleAdminStats))
 	mux.HandleFunc("/api/admin/invites", a.adminAuth(a.handleAdminInvites))

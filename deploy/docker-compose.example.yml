@@ -38,7 +38,7 @@ services:
       - PROXY_LINK_TTL_HOURS=12
       - PROXY_BLOCK_UA=
 
-      # ===== 邀请码管理端密码（不填则随机生成到 data/admin_password.txt）=====
+      # ===== 管理员密码（可选）：老部署填原密码继续用；不填首次打开管理页设置=====
       # - ADMIN_PASSWORD=改成你的强密码   # 示例：填好真实值后去掉行首 # 才生效
     volumes:
       - ./data:/data
