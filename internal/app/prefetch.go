@@ -137,17 +137,20 @@ func (p *EmbyProxy) prefetchNext(uid, itemID string) {
 		log.Printf("[预提取] 下一集开始 item=%s next=%s user=%s", itemID, nextID, uid)
 		// 按 Emby 条目内容分类（主机校验），不直接读本机文件靠端口放行，
 		// 避免外部同端口 /play STRM 被预提取秒传到邀请用户缓存。
-		kind, content := p.classifyItem(nextID)
-		log.Printf("[预提取] 下一集分类 item=%s next=%s user=%s 分类=%s", itemID, nextID, uid, kind)
-		if kind != mediaProject {
-			log.Printf("[预提取] 下一集跳过 next=%s user=%s 原因=非本项目STRM 分类=%s", nextID, uid, kind)
-			return // 本地/外部媒体邀请用户不能播，不预提取（外部 /play 格式也不秒传）
+		// 多版本逐个提取：每个 MediaSource 都分类解析（邀请用户只提取本项目版本）
+		for _, src := range p.classifyItemAllSources(nextID) {
+			kind, content := src.kind, src.content
+			log.Printf("[预提取] 下一集分类 item=%s next=%s user=%s 分类=%s", itemID, nextID, uid, kind)
+			if kind != mediaProject {
+				log.Printf("[预提取] 下一集跳过 next=%s user=%s 原因=非本项目STRM 分类=%s", nextID, uid, kind)
+				continue // 本地/外部媒体邀请用户不能播，不预提取（外部 /play 格式也不秒传）
+			}
+			if _, err := p.resolveCached(uid, inv, nextID, content); err != nil {
+				log.Printf("[预提取] 解析下一集直链失败 item=%s user=%s: %v", nextID, uid, err)
+				continue
+			}
+			log.Printf("[预提取] 下一集直链已缓存 item=%s user=%s", nextID, uid)
 		}
-		if _, err := p.resolveCached(uid, inv, nextID, content); err != nil {
-			log.Printf("[预提取] 解析下一集直链失败 item=%s user=%s: %v", nextID, uid, err)
-			return
-		}
-		log.Printf("[预提取] 下一集直链已缓存 item=%s user=%s", nextID, uid)
 	}()
 }
 
