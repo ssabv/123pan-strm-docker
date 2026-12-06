@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -202,6 +203,107 @@ func (p *EmbyProxy) prefetchCurrent(uid string, inv *Invite, itemID, content str
 	}()
 }
 
+// ---------- 外部 STRM 预提取最终直链（照 MediaWarp FinalURL） ----------
+
+// externalFinalURL 跟随外部 STRM 内容 URL 的重定向链，拿到最终直链。
+// 只看响应头、立即关 body，不下载内容；失败返回错误，调用方回退原始 URL。
+func externalFinalURL(content, ua string) (string, error) {
+	client := &http.Client{
+		Timeout: 10 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	current := strings.TrimSpace(content)
+	for i := 0; i < 10; i++ {
+		req, err := http.NewRequest(http.MethodGet, current, nil)
+		if err != nil {
+			return "", err
+		}
+		if ua != "" {
+			req.Header.Set("User-Agent", ua)
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return "", err
+		}
+		loc := resp.Header.Get("Location")
+		status := resp.StatusCode
+		resp.Body.Close()
+		if status >= 300 && status < 400 && loc != "" {
+			next, err := resp.Location()
+			if err != nil {
+				return "", err
+			}
+			current = next.String()
+			continue
+		}
+		if status >= 200 && status < 300 {
+			return current, nil
+		}
+		return "", fmt.Errorf("外部直链解析 HTTP %d", status)
+	}
+	return "", errors.New("外部直链重定向次数过多")
+}
+
+// resolveExternalCached 外部 STRM 最终直链：先查缓存，未命中解析并缓存；
+// 解析失败回退原始 URL 且不写缓存（下次可重试），不影响播放。
+func (p *EmbyProxy) resolveExternalCached(uid, itemID, content, ua string) string {
+	if !p.opt.PrefetchEnable || p.cache == nil {
+		return content
+	}
+	key := directLinkKey(uid, itemID, content)
+	if u, ok := p.cache.get(key); ok {
+		log.Printf("[预提取] 外部直链缓存命中 item=%s user=%s 目标域名=%s", itemID, uid, urlHostOnly(u))
+		return u
+	}
+	final, err := externalFinalURL(content, ua)
+	if err != nil || final == "" {
+		log.Printf("[预提取] 外部直链解析失败 item=%s user=%s 回退原始URL err=%s", itemID, uid, redactLogErr(err))
+		return content
+	}
+	p.cache.set(key, final, p.opt.PrefetchTTL)
+	log.Printf("[预提取] 外部直链已缓存 item=%s user=%s 目标域名=%s", itemID, uid, urlHostOnly(final))
+	return final
+}
+
+// prefetchExternal PlaybackInfo/详情时后台预解析外部 STRM 最终直链，
+// stream 到达时命中缓存直接 302 最终直链，省客户端再跳一跳。仅管理员可达。
+func (p *EmbyProxy) prefetchExternal(uid, itemID, content, ua string) {
+	if !p.opt.PrefetchEnable || p.cache == nil || p.opt.PrefetchTTL <= 0 || content == "" {
+		return
+	}
+	if _, ok := p.cache.get(directLinkKey(uid, itemID, content)); ok {
+		return
+	}
+	key := uid + "\x00" + itemID
+	p.inflightMu.Lock()
+	if p.inflight == nil {
+		p.inflight = map[string]bool{}
+	}
+	if p.inflight[key] {
+		p.inflightMu.Unlock()
+		return
+	}
+	p.inflight[key] = true
+	p.inflightMu.Unlock()
+	go func() {
+		defer func() {
+			p.inflightMu.Lock()
+			delete(p.inflight, key)
+			p.inflightMu.Unlock()
+			if p.prefetchDone != nil {
+				p.prefetchDone <- struct{}{}
+			}
+		}()
+		if p.prefetchSem != nil {
+			p.prefetchSem <- struct{}{}
+			defer func() { <-p.prefetchSem }()
+		}
+		p.resolveExternalCached(uid, itemID, content, ua)
+	}()
+}
+
 // strmContentForPath 映射 Emby 路径到本机并读 STRM 内容。
 func (p *EmbyProxy) strmContentForPath(embyPath string) (string, error) {
 	local, ok := p.mapPath(embyPath)
@@ -301,10 +403,6 @@ func (p *EmbyProxy) prefetchDetailAsync(r *http.Request, items []detailItem) {
 			log.Printf("[预提取] 详情跳过 user=%s 原因=到期/撤销", uid)
 			return // 到期/撤销：不提取、不回退项目账号
 		}
-		if inv == nil && !p.opt.FallbackGlobal {
-			log.Printf("[预提取] 详情跳过 user=%s 原因=管理员项目账号回退关闭", uid)
-			return // 管理员回退关：播不了本项目 STRM，不提取
-		}
 		p.inflightMu.Lock()
 		if p.inflight == nil {
 			p.inflight = map[string]bool{}
@@ -337,9 +435,21 @@ func (p *EmbyProxy) prefetchDetailAsync(r *http.Request, items []detailItem) {
 				// Emby 没给 MediaSources 时 classifyItem 内部才回退读本机文件。
 				kind, content := p.classifyItem(it.ID)
 				log.Printf("[预提取] 详情分类 item=%s user=%s 分类=%s", it.ID, uid, kind)
+				if kind == mediaExternalHTTP {
+					if inv != nil {
+						log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=邀请用户不能播外部STRM", it.ID, uid)
+						return
+					}
+					p.resolveExternalCached(uid, it.ID, content, r.UserAgent())
+					return
+				}
 				if kind != mediaProject {
-					log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=非本项目STRM 分类=%s", it.ID, uid, kind)
-					return // 本地/外部媒体不提取
+					log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=本地/未知媒体 分类=%s", it.ID, uid, kind)
+					return
+				}
+				if inv == nil && !p.opt.FallbackGlobal {
+					log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=管理员项目账号回退关闭", it.ID, uid)
+					return
 				}
 				if _, ok := p.cache.get(directLinkKey(uid, it.ID, content)); ok {
 					log.Printf("[预提取] 详情缓存命中 item=%s user=%s", it.ID, uid)
