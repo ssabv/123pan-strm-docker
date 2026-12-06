@@ -2,7 +2,6 @@ package app
 
 import (
 	"encoding/json"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -75,7 +74,7 @@ func (l *attemptLimiter) Allow(key string) bool {
 	return true
 }
 
-// Blocked 只查不记（admin 失败限流用）；Record 只记一次尝试
+// Blocked 只查不记；Record 只记一次尝试
 func (l *attemptLimiter) Blocked(key string) bool {
 	now := time.Now()
 	l.mu.Lock()
@@ -91,14 +90,13 @@ func (l *attemptLimiter) Blocked(key string) bool {
 
 func (l *attemptLimiter) Record(key string) { l.Allow(key) }
 
-// limiters 按 App 实例懒初始化：claim 10/10min、verify 20/10min、admin 失败 20/10min（H5）
-func (a *App) limiters() (claim, verify, admin *attemptLimiter) {
+// limiters 按 App 实例懒初始化：claim 10/10min、verify 20/10min（H5）
+func (a *App) limiters() (claim, verify *attemptLimiter) {
 	a.limitersOnce.Do(func() {
 		a.claimLimiter = newAttemptLimiter(10, 10*time.Minute)
 		a.verifyLimiter = newAttemptLimiter(20, 10*time.Minute)
-		a.adminLimiter = newAttemptLimiter(20, 10*time.Minute)
 	})
-	return a.claimLimiter, a.verifyLimiter, a.adminLimiter
+	return a.claimLimiter, a.verifyLimiter
 }
 
 // trustedProxy 仅当直连对端在 TRUSTED_PROXIES（逗号分隔 IP/CIDR）内才信任转发头（H5）。
@@ -160,7 +158,7 @@ func forwardedProto(r *http.Request) string {
 
 // publicInviteRegister 公开邀请注册默认关闭；设 INVITE_PUBLIC_REGISTER=true 才开放 /invite
 func publicInviteRegister() bool {
-	v := strings.ToLower(strings.TrimSpace(getenv("INVITE_PUBLIC_REGISTER")))
+	v := strings.ToLower(strings.TrimSpace(os.Getenv("INVITE_PUBLIC_REGISTER")))
 	return v == "true" || v == "1" || v == "yes"
 }
 
@@ -188,7 +186,7 @@ func (a *App) handleInviteVerify(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
 	}
-	if _, verify, _ := a.limiters(); !verify.Allow(clientIP(r)) {
+	if _, verify := a.limiters(); !verify.Allow(clientIP(r)) {
 		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
 		return
 	}
@@ -224,7 +222,7 @@ func (a *App) handleInviteClaim(w http.ResponseWriter, r *http.Request) {
 	if !a.communityReady(w) {
 		return
 	}
-	if claim, _, _ := a.limiters(); !claim.Allow(clientIP(r)) {
+	if claim, _ := a.limiters(); !claim.Allow(clientIP(r)) {
 		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请 10 分钟后再试"})
 		return
 	}
@@ -343,121 +341,7 @@ func (a *App) publicEmbyBase(r *http.Request) string {
 	return forwardedProto(r) + "://" + host
 }
 
-// ---------- 管理端 ----------
-
-func (a *App) adminAuth(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		_, _, adminLim := a.limiters()
-		ip := clientIP(r)
-		if adminLim.Blocked(ip) {
-			writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
-			return
-		}
-		cred := a.cfg.adminCredential()
-		if cred == nil {
-			// 全新安装未设置管理员：页面引导首次设置，接口一律拒绝（fail-closed）
-			if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-				(r.URL.Path == "/" || r.URL.Path == "/admin" || r.URL.Path == "/archive") {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.Header().Set("Cache-Control", "no-store")
-				w.Write([]byte(adminSetupPageHTML))
-				return
-			}
-			writeJSON(w, 503, map[string]any{"ok": false, "error": "管理员尚未设置，请先打开管理页完成首次设置", "setup_required": true})
-			return
-		}
-		user, pass, ok := r.BasicAuth()
-		if !ok || !cred.verify(a.cfg.DataDir, user, pass) {
-			// 只对带了凭据的失败计数，避免无凭据的页面首访把自己锁死
-			if ok {
-				adminLim.Record(ip)
-			}
-			w.Header().Set("WWW-Authenticate", `Basic realm="ttd-admin"`)
-			http.Error(w, "需要管理员密码", http.StatusUnauthorized)
-			return
-		}
-		next(w, r)
-	}
-}
-
-// handleAdminSetup 首次设置管理员账号密码：仅未设置时可用，设置后关闭。
-func (a *App) handleAdminSetup(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	_, _, adminLim := a.limiters()
-	ip := clientIP(r)
-	if adminLim.Blocked(ip) {
-		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
-		return
-	}
-	var req struct {
-		Username string `json:"username"`
-		Password string `json:"password"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
-		return
-	}
-	req.Username = strings.TrimSpace(req.Username)
-	if req.Username == "" {
-		req.Username = "admin"
-	}
-	if msg := validateAdminSetup(req.Username, req.Password); msg != "" {
-		adminLim.Record(ip)
-		writeJSON(w, 400, map[string]any{"ok": false, "error": msg})
-		return
-	}
-	if err := a.cfg.setupAdminCredential(req.Username, req.Password); err != nil {
-		if errors.Is(err, errAdminAlreadySetup) {
-			writeJSON(w, 403, map[string]any{"ok": false, "error": "管理员已设置，首次设置已关闭"})
-			return
-		}
-		log.Printf("[管理端] 首次设置管理员失败: %v", err)
-		writeJSON(w, 500, map[string]any{"ok": false, "error": "保存失败，请检查数据目录权限"})
-		return
-	}
-	log.Printf("[管理端] 管理员账号已首次设置（用户 %s）", req.Username)
-	writeJSON(w, 200, map[string]any{"ok": true, "username": req.Username})
-}
-
-// handleAdminChangePassword 管理页改管理员密码：校验旧密码后哈希落盘。
-func (a *App) handleAdminChangePassword(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	_, _, adminLim := a.limiters()
-	ip := clientIP(r)
-	if adminLim.Blocked(ip) {
-		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
-		return
-	}
-	var req struct {
-		OldPassword string `json:"old_password"`
-		NewPassword string `json:"new_password"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
-		return
-	}
-	if len(req.NewPassword) < 8 || len(req.NewPassword) > 128 {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "新密码需 8~128 位"})
-		return
-	}
-	if err := a.cfg.changeAdminPassword(req.OldPassword, req.NewPassword); err != nil {
-		if err.Error() == "旧密码不正确" {
-			adminLim.Record(ip)
-			writeJSON(w, 403, map[string]any{"ok": false, "error": err.Error()})
-			return
-		}
-		writeJSON(w, 400, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	log.Printf("[管理端] 管理员密码已修改")
-	writeJSON(w, 200, map[string]any{"ok": true})
-}
+// ---------- 管理端（不开放公网，不做鉴权） ----------
 
 func (a *App) handleAdminPage(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -651,7 +535,7 @@ func (a *App) handleAdminInviteItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func envOr(k, def string) string {
-	if v := strings.TrimSpace(getenv(k)); v != "" {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
 		return v
 	}
 	return def

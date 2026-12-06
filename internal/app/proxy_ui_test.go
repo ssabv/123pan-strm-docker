@@ -27,7 +27,6 @@ func freePort(t *testing.T) int {
 func postConfig(t *testing.T, h http.Handler, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewBufferString(body))
-	req.SetBasicAuth("admin", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
@@ -36,7 +35,6 @@ func postConfig(t *testing.T, h http.Handler, body string) *httptest.ResponseRec
 // UI 反代设置：GET 不回 API Key 明文；POST 保存后热启动/热更新/热停止；
 // UI 保存过的键优先于同名环境变量。
 func TestProxySettingsViaUI(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	for _, k := range []string{"PROXY_ENABLE", "PROXY_PORT", "EMBY_ADDR", "EMBY_API_KEY", "PROXY_BLOCK_UA", "PROXY_PREFETCH_ENABLE"} {
 		t.Setenv(k, "")
 	}
@@ -47,7 +45,6 @@ func TestProxySettingsViaUI(t *testing.T) {
 
 	// GET：不回明文 Key，只回 emby_api_key_set；env 屏蔽 UA 生效（未在 UI 保存过）
 	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	req.SetBasicAuth("admin", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	body := rec.Body.String()

@@ -30,7 +30,7 @@ import (
 //	PROXY_PUBLIC_BASE: https://emby.example.com   # 客户端访问反代的地址
 //	STRM_PATH_MAP: "/media/strm:/strm"            # Emby 看到的路径前缀:本机路径前缀，可逗号分隔多组
 //	PROXY_BLOCK_UA: "Infuse,SenPlayer"            # 命中即拒绝
-//	PROXY_FALLBACK_GLOBAL: false                  # 从未绑定邀请码的用户（如管理员）是否走项目账号，默认关（H1）
+//	PROXY_FALLBACK_GLOBAL: true                   # 从未绑定邀请码的用户（如管理员）是否走项目账号，默认开；到期/撤销永不回退
 //	PROXY_PREFETCH_ENABLE: true                   # 预提取下一集直链（按用户隔离缓存）
 //	PROXY_PREFETCH_TTL_HOURS: 2                   # 预提取直链缓存有效期（小时）
 type ProxyOptions struct {
@@ -53,7 +53,7 @@ func (c *Config) ProxyOptions() ProxyOptions {
 		Port:           "8097",
 		EmbyAddr:       "http://127.0.0.1:8096",
 		PublicBase:     "",
-		FallbackGlobal: false,
+		FallbackGlobal: true,
 		LinkTTL:        12 * time.Hour,
 		PrefetchEnable: true,
 		PrefetchTTL:    2 * time.Hour,
@@ -65,7 +65,7 @@ func (c *Config) ProxyOptions() ProxyOptions {
 	if p := strSetting(s, "PROXY_PORT", ""); p != "" {
 		opt.Port = p
 	}
-	opt.FallbackGlobal = boolSetting(s, "PROXY_FALLBACK_GLOBAL", false)
+	opt.FallbackGlobal = boolSetting(s, "PROXY_FALLBACK_GLOBAL", true)
 	// LinkTTL 固定 12 小时：这是反代每次 PlaybackInfo 现生成的 uid 签名链接有效期，
 	// 与 STRM 文件无关（STRM 无签名永不过期）；旧 PROXY_LINK_TTL_HOURS 配置忽略。
 	opt.PrefetchEnable = boolSetting(s, "PROXY_PREFETCH_ENABLE", true)

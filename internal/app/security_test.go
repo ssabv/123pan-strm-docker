@@ -14,62 +14,31 @@ import (
 	"time"
 )
 
-// C1: 主管理接口未授权 401，带管理员凭据可访问
-func TestManagementAPIsRequireAuth(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
+// 管理页不开放公网、不做鉴权：主管理接口无凭据直接可用（选目录接口不在此测，避免真实网盘登录）
+func TestManagementAPIsNoAuth(t *testing.T) {
 	app := newTestAppForHTTP(t)
 	h := app.handler()
-	paths := []struct{ method, path string }{
-		{http.MethodGet, "/"},
-		{http.MethodGet, "/archive"},
-		{http.MethodGet, "/api/config"},
-		{http.MethodPost, "/api/config"},
-		{http.MethodGet, "/api/libraries"},
-		{http.MethodDelete, "/api/libraries/x"},
-		{http.MethodPost, "/api/generate"},
-		{http.MethodPost, "/api/sync/all"},
-		{http.MethodPost, "/api/dedup/apply"},
-		{http.MethodPost, "/api/orphan/apply"},
-		{http.MethodGet, "/api/pan/list"},
-		{http.MethodPost, "/api/pan/export"},
-		{http.MethodGet, "/api/task/x"},
-		{http.MethodGet, "/api/mode"},
-		{http.MethodGet, "/api/backup"},
-		{http.MethodPost, "/api/restore/upload"},
-		{http.MethodGet, "/api/archive/jobs"},
-		{http.MethodDelete, "/api/archive/jobs/x"},
-	}
-	for _, tc := range paths {
+	for _, path := range []string{"/api/config", "/api/libraries", "/api/admin/invites", "/api/archive/jobs"} {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, bytes.NewBufferString("{}")))
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("%s %s 未授权应 401，实际 %d", tc.method, tc.path, rec.Code)
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("无鉴权 GET %s 应 200，实际 %d: %s", path, rec.Code, rec.Body.String())
 		}
 	}
-	// 正确凭据可读配置
-	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	req.SetBasicAuth("admin", "s3cret")
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("带凭据读配置应 200，实际 %d: %s", rec.Code, rec.Body.String())
-	}
 	// 公开注册默认关闭，邀请页不开放
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/invite", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("公开注册默认关闭，邀请页应 404，实际 %d", rec.Code)
 	}
 }
 
-// C1: GET /api/config 不回明文密码，只回 pan_password_set
+// GET /api/config 不回明文密码，只回 pan_password_set
 func TestConfigDoesNotLeakPassword(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	os.WriteFile(app.cfg.SettingsPath, []byte("123PAN_USERNAME: \"13800000000\"\n123PAN_PASSWORD: \"pan-secret-pw\"\n"), 0o600)
 	h := app.handler()
 	req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-	req.SetBasicAuth("admin", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	body := rec.Body.String()
@@ -83,7 +52,6 @@ func TestConfigDoesNotLeakPassword(t *testing.T) {
 
 // STRM 无签名：新生成链接不带 e/s；旧无签名与带签名（含已过期）直连 /play 均可播
 func TestPlayUnsignedAndSignedCompat(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	app.resolvePlayURL = func(name, etag string, size int64, fastMode bool) string {
 		return "https://cdn.example.com/" + name
@@ -176,23 +144,21 @@ func TestExpiredRevokedInviteNoFallback(t *testing.T) {
 	if _, err := s.ActiveByEmbyUser("u-exp"); !errors.Is(err, errInviteNotActive) {
 		t.Fatalf("撤销应 errInviteNotActive（禁止回退），实际 %v", err)
 	}
-	// 默认不回退
+	// 管理员（从未绑定）默认回退项目账号；到期/撤销仍绝不回退（上面已断言）
 	cfg := &Config{DataDir: t.TempDir(), SettingsPath: filepath.Join(t.TempDir(), "settings.yaml")}
-	if cfg.ProxyOptions().FallbackGlobal {
-		t.Fatal("FallbackGlobal 默认应为 false")
+	if !cfg.ProxyOptions().FallbackGlobal {
+		t.Fatal("FallbackGlobal 默认应为 true")
 	}
 }
 
-// H3: 跨站写请求拒绝、无 CORS *；同源写放行到鉴权层
+// H3: 跨站写请求拒绝、无 CORS *；同源写放行
 func TestCORSAndCSRF(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	h := app.handler()
-	// 跨站 POST（带管理员凭据模拟浏览器缓存 Basic）应 403
+	// 跨站 POST 应 403
 	req := httptest.NewRequest(http.MethodPost, "/api/config", bytes.NewBufferString("{}"))
 	req.Host = "nas:8000"
 	req.Header.Set("Origin", "https://evil.example.com")
-	req.SetBasicAuth("admin", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
@@ -205,7 +171,6 @@ func TestCORSAndCSRF(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/api/mode", bytes.NewBufferString(`{"mode":"cache"}`))
 	req.Host = "nas:8000"
 	req.Header.Set("Origin", "http://nas:8000")
-	req.SetBasicAuth("admin", "s3cret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -246,26 +211,6 @@ func TestXFFCannotBypassRateLimit(t *testing.T) {
 	}
 }
 
-// H5: admin 失败限流
-func TestAdminFailClosedAndRateLimit(t *testing.T) {
-	// 失败限流：20 次错误凭据后 429
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
-	app := newTestAppForHTTP(t)
-	h := app.handler()
-	var last int
-	for i := 0; i < 25; i++ {
-		req := httptest.NewRequest(http.MethodGet, "/api/config", nil)
-		req.RemoteAddr = "203.0.113.10:1234"
-		req.SetBasicAuth("admin", "wrong")
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		last = rec.Code
-	}
-	if last != http.StatusTooManyRequests {
-		t.Fatalf("admin 多次失败应 429，实际 %d", last)
-	}
-}
-
 // H4: 敏感文件 0600 + 原子写
 func TestSensitiveFiles0600(t *testing.T) {
 	dir := t.TempDir()
@@ -292,7 +237,7 @@ func TestSensitiveFiles0600(t *testing.T) {
 	}
 }
 
-// M2/M5/M7: mapPath 穿越、hint 末4位、上游 URL 白名单
+// M2/M5: mapPath 穿越、hint 末4位；直链不再做域名白名单，123 真实 CDN（任意域名/http/公网 IP）放行，内网拒绝
 func TestMapPathHintUpstream(t *testing.T) {
 	p := &EmbyProxy{opt: ProxyOptions{PathMaps: [][2]string{{"/media/strm", "/strm"}}}}
 	if _, ok := p.mapPath("/media/strm/../../etc/passwd.strm"); ok {
@@ -307,16 +252,23 @@ func TestMapPathHintUpstream(t *testing.T) {
 	if h := codeHint("EMBY-AAAA-BBBB-CCCC-WXYZ"); h != "WXYZ" {
 		t.Fatalf("hint 应只留末4位，实际 %q", h)
 	}
+	for _, good := range []string{
+		"https://cdn.123pan.cn/file.mkv",
+		"https://cdn.example.com/file.mkv",
+		"http://yun.123pan.com/x",
+		"http://203.0.113.8:8080/file.mkv",
+	} {
+		if err := validateUpstreamURL(good); err != nil {
+			t.Fatalf("上游 CDN 直链应放行: %s (%v)", good, err)
+		}
+	}
 	for _, bad := range []string{
-		"http://yun.123pan.com/x", "https://evil.example.com/x",
-		"https://127.0.0.1/x", "https://123pan.com.evil.com/x",
+		"https://127.0.0.1/x", "http://192.168.1.1/x", "http://10.0.0.1/x",
+		"http://localhost:8000/x", "ftp://cdn.example.com/x", "not-a-url",
 	} {
 		if err := validateUpstreamURL(bad); err == nil {
 			t.Fatalf("上游 URL 应拒绝: %s", bad)
 		}
-	}
-	if err := validateUpstreamURL("https://cdn.123pan.cn/file.mkv"); err != nil {
-		t.Fatalf("123 CDN 应放行: %v", err)
 	}
 }
 
@@ -337,5 +289,31 @@ func TestSaveConfigStripsPassword(t *testing.T) {
 	}
 	if got := cfg.Config()["pan_password"]; got != "pw-123" {
 		t.Fatalf("密码应迁移到 settings 并可读回，实际 %v", got)
+	}
+}
+
+// 老 config.json 带空 pan_password：Config() 回退 settings，保存时空密码不冲掉已存密码
+func TestEmptyPanPasswordNotClobbered(t *testing.T) {
+	dir := t.TempDir()
+	cfg := &Config{
+		DataDir:      dir,
+		ConfigFile:   filepath.Join(dir, "config.json"),
+		SettingsPath: filepath.Join(dir, "settings.yaml"),
+		CachePath:    filepath.Join(dir, "cache.json"),
+	}
+	os.WriteFile(cfg.SettingsPath, []byte("123PAN_USERNAME: \"13800000000\"\n123PAN_PASSWORD: \"saved-pw\"\n"), 0o600)
+	os.WriteFile(cfg.ConfigFile, []byte(`{"pan_username":"","pan_password":"","mode":"cache"}`), 0o600)
+	if got := cfg.Config()["pan_password"]; got != "saved-pw" {
+		t.Fatalf("空 pan_password 应回退 settings，实际 %v", got)
+	}
+	if got := cfg.Config()["pan_username"]; got != "13800000000" {
+		t.Fatalf("空 pan_username 应回退 settings，实际 %v", got)
+	}
+	// 保存配置（前端密码留空）后 settings 密码仍在
+	if err := cfg.UpdateSettingsAccount("", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Config()["pan_password"]; got != "saved-pw" {
+		t.Fatalf("空密码保存不应冲掉已存密码，实际 %v", got)
 	}
 }
