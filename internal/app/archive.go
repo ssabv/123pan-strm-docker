@@ -409,12 +409,33 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 			videoSet[strconv.Itoa(i)] = true
 		}
 	}
+	// 同名不同扩展名（movie.mkv + movie.mp4）会写同一个 .strm 互相覆盖：
+	// 冲突的全部标失败，删除闸门会中止删除、保留云盘原件。
+	targetCount := map[string]int{}
+	for i := range files {
+		rel := safeRelPath(files[i].Path)
+		ext := strings.ToLower(filepath.Ext(rel))
+		if VIDEO_EXTS[ext] {
+			targetCount[filepath.Join(outRoot, relWithoutSuffix(rel, ext)+".strm")]++
+		}
+	}
 	parallelStrings(videoSet, 8, func(key string) {
 		idx, _ := strconv.Atoi(key)
 		f := &files[idx]
 		rel := safeRelPath(f.Path)
 		ext := strings.ToLower(filepath.Ext(rel))
 		target := filepath.Join(outRoot, relWithoutSuffix(rel, ext)+".strm")
+		if targetCount[target] > 1 {
+			mark(f, false)
+			log.Printf("[归档] STRM 输出冲突 %s（同名多版本），跳过并保留原件", target)
+			progMu.Lock()
+			done++
+			d := done
+			progMu.Unlock()
+			emit(map[string]any{"message": fmt.Sprintf("生成 STRM %d/%d...", d, videoOnly),
+				"progress": 40 + int(float64(d)/float64(maxInt(videoOnly, 1))*25)})
+			return
+		}
 		os.MkdirAll(filepath.Dir(target), 0o755)
 		url := a.makePlayURL(serverBase, libIdx[f.FileId], f.Etag, f.Size, filepath.Base(rel))
 		if err := os.WriteFile(target, []byte(url+"\n"), 0o644); err != nil {
@@ -481,7 +502,7 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 
 	// 安全闸门: 视频 STRM 必须全部成功(字幕成功数不得补足视频失败数)
 	emit(map[string]any{"message": "校验 STRM 完整性...", "progress": 72})
-	if job.DeleteStrategy == "file" && videoOK < videoOnly {
+	if videoOK < videoOnly {
 		run.Status = "failed"
 		run.Errors = append(run.Errors, fmt.Sprintf("STRM 生成不完整 (%d/%d 视频), 已中止删除, 云盘文件保留", videoOK, videoOnly))
 		emit(map[string]any{"message": run.Errors[0], "progress": 100, "error": run.Errors[0],
