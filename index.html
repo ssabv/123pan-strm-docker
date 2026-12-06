@@ -1717,7 +1717,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
     <section class="spa-view active" id="spa-overview" data-spa-view="overview" aria-label="概览">
       <div class="spa-intro glass-card spa-wide">
         <h2>123 秒传 STRM 管理</h2>
-        <p>管理账号配置、媒体库、定时归档、邀请码和 Emby 反代设置。用左侧菜单（手机底部栏）切换功能。</p>
+        <p>管理账号配置、媒体库、定时归档、邀请码和 Emby 反代设置。用左侧菜单（手机底部栏）切换功能。</p><p class="spa-warn"><b>提醒：管理面板不要开放公网</b>，只在局域网访问；对外只开放反代端口。</p>
         <div class="spa-links">
           <a href="#/library">管理媒体库</a><a href="#/archive">定时归档</a>
           <a href="#/invites">管理邀请码</a><a href="#/proxy">Emby 反代设置</a>
@@ -1733,7 +1733,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
           <div class="form-group"><label class="form-label" for="spaArchiveName">任务名称</label><input class="vp-input" id="spaArchiveName" maxlength="128" aria-label="归档任务名称"></div>
           <div class="form-group"><label class="form-label" for="spaArchiveFolderID">云盘文件夹 ID</label><div style="display:flex;gap:8px"><input class="vp-input" id="spaArchiveFolderID" type="number" min="1" aria-label="云盘文件夹 ID"><button class="vp-btn secondary sm" type="button" onclick="spaOpenArchiveFolderPicker()" aria-label="浏览并选择云盘文件夹">浏览</button></div></div>
           <div class="form-group"><label class="form-label" for="spaArchiveFolderName">文件夹名称</label><input class="vp-input" id="spaArchiveFolderName" aria-label="归档文件夹名称"></div>
-          <div class="form-group"><label class="form-label" for="spaArchiveCategory">分类</label><select class="vp-select" id="spaArchiveCategory" aria-label="归档分类"><option value="">无</option><option>定时归档</option><option>电影</option><option>剧集</option><option>动漫</option><option>纪录片</option><option>综艺</option></select></div>
+          <div class="form-group"><label class="form-label" for="spaArchiveCategory">分类</label><select class="vp-select" id="spaArchiveCategory" aria-label="归档分类"><option value="">无</option><option selected>定时归档</option><option>电影</option><option>剧集</option><option>动漫</option><option>纪录片</option><option>综艺</option></select></div>
           <div class="form-group"><label class="form-label" for="spaArchiveCron">Cron（分 时 日 月 周）</label><input class="vp-input" id="spaArchiveCron" value="0 3 * * *" aria-label="Cron 表达式"></div>
           <div class="form-group"><label class="form-label" for="spaArchiveOutput">STRM 输出目录（留空使用全局配置）</label><input class="vp-input" id="spaArchiveOutput" aria-label="归档输出目录"></div>
           <div class="form-group"><label class="form-label" for="spaArchiveBase">服务地址（可选）</label><input class="vp-input" id="spaArchiveBase" aria-label="归档服务地址"></div>
@@ -3484,6 +3484,7 @@ async function mergeCat(cat) {
 
 async function syncAllSTRM() {
   if (syncAllBusy) return;
+  if (!confirm('同步会删除多余 STRM 并生成缺失的，确定继续？')) return;
   syncAllBusy = true;
   try {
     setProgress('gen', true, 0, '正在准备同步 STRM 与字幕...');
@@ -4327,6 +4328,7 @@ async function exportBackup() {
 document.getElementById('restoreInput').onchange = async function() {
   var f = this.files[0];
   if (!f) return;
+  if (!confirm('导入恢复会覆盖同名秒传库，确定继续？')) { this.value=''; return; }
   var fd = new FormData();
   fd.append('file', f);
   var r = await fetch(API + '/api/restore/upload', { method: 'POST', body: fd });
@@ -4538,6 +4540,7 @@ async function spaSaveArchive() {
     delete_mode: document.getElementById('spaArchiveDeleteMode').value,
     delete_strategy: document.getElementById('spaArchiveDeleteStrategy').value
   };
+  if (job.delete_after && !confirm('该任务生成后会删除云盘文件' + (job.delete_strategy === 'folder' ? '（整个目录）' : '') + (job.delete_mode === 'permanent' ? '，且为彻底删除' : '') + '，确定保存？')) return;
   try {
     var result = await spaRequest('/api/archive/jobs', 'POST', job);
     if (!result.ok) throw new Error(result.error || '保存失败');
@@ -4651,7 +4654,7 @@ function spaRenderInvites() {
   document.getElementById('spaInviteRows').innerHTML = items.map(function(item) {
     var actions = '';
     if (item.status === 'unused' || item.status === 'claimed') actions += '<button class="vp-btn danger sm" data-invite-action="revoke" data-invite-id="' + esc(item.id) + '">撤销</button>';
-    if (item.status === 'claimed') actions += '<button class="vp-btn secondary sm" data-invite-action="renew" data-invite-id="' + esc(item.id) + '">续 30 天</button>';
+    if (item.status === 'claimed' || item.status === 'expired') actions += '<button class="vp-btn secondary sm" data-invite-action="renew" data-invite-id="' + esc(item.id) + '">续 30 天</button>';
     actions += '<button class="vp-btn danger sm" data-invite-action="delete" data-invite-id="' + esc(item.id) + '">删除</button>';
     var expires = item.expires_at ? new Date(item.expires_at * 1000).toLocaleDateString() : '永久';
     return '<tr><td>…' + esc(item.hint || '') + '</td><td>' + esc(spaInviteStatusText[item.status] || item.status) + '</td>' +
@@ -4661,6 +4664,7 @@ function spaRenderInvites() {
 }
 
 async function spaCreateUser() {
+  if (!document.getElementById('spaUserName').value.trim() || !document.getElementById('spaUserPanName').value.trim() || !document.getElementById('spaUserPanPassword').value) { spaSetMessage('spaInviteMessage', '请填写用户名和 123 网盘账号密码', true); return; }
   try {
     var result = await spaRequest('/api/admin/users', 'POST', {
       username: document.getElementById('spaUserName').value.trim(),
