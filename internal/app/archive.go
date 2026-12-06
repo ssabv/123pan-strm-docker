@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -301,6 +302,43 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 		}
 	}
 
+	cfgMap := a.cfg.Config()
+	outRoot := strings.TrimSpace(job.OutputDir)
+	if outRoot == "" {
+		outRoot = asString(cfgMap["output_dir"])
+	}
+	if outRoot == "" {
+		outRoot = a.cfg.DefaultOutDir
+	}
+	outRoot = filepath.Clean(outRoot)
+	if sub, ok := CATEGORY_DIRS[job.Category]; ok {
+		outRoot = filepath.Join(outRoot, sub)
+	}
+	videoTargets := map[string]string{}
+	videoSet := map[string]bool{}
+	sourcesByTarget := map[string]string{}
+	for i, file := range files {
+		rel := safeRelPath(file.Path)
+		ext := strings.ToLower(filepath.Ext(rel))
+		if !VIDEO_EXTS[ext] {
+			continue
+		}
+		target := filepath.Join(outRoot, relWithoutSuffix(rel, ext)+".strm")
+		if previous, ok := sourcesByTarget[target]; ok {
+			run.Status = "failed"
+			run.FailedFiles = []string{previous, file.Path}
+			message := fmt.Sprintf("STRM 路径冲突：%s 和 %s 都会生成 %s，已中止归档", previous, file.Path, target)
+			run.Errors = append(run.Errors, message)
+			emit(map[string]any{"message": message, "progress": 100,
+				"result": map[string]any{"status": run.Status, "scanned": len(files), "deleted": 0, "failed_files": run.FailedFiles}})
+			return
+		}
+		sourcesByTarget[target] = file.Path
+		key := strconv.Itoa(i)
+		videoTargets[key] = target
+		videoSet[key] = true
+	}
+
 	// 生成秒传 JSON 并保存为库
 	emit(map[string]any{"message": "生成秒传 JSON 并保存到库...", "progress": 30})
 	filesOut := []any{}
@@ -353,20 +391,7 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 
 	// 生成 STRM(内联, 记录 per-file 状态)
 	emit(map[string]any{"message": "生成 STRM 文件...", "progress": 40})
-	cfgMap := a.cfg.Config()
 	fastMode := asString(cfgMap["mode"]) == "fast"
-	// 输出目录: 留空时回退到全局配置
-	outRoot := strings.TrimSpace(job.OutputDir)
-	if outRoot == "" {
-		outRoot = asString(cfgMap["output_dir"])
-	}
-	if outRoot == "" {
-		outRoot = a.cfg.DefaultOutDir
-	}
-	outRoot = filepath.Clean(outRoot)
-	if sub, ok := CATEGORY_DIRS[job.Category]; ok {
-		outRoot = filepath.Join(outRoot, sub)
-	}
 	serverBase := job.ServerBase
 	if serverBase == "" {
 		serverBase = asString(cfgMap["server_base"])
@@ -378,7 +403,7 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 
 	okCount := 0
 	var failedPaths []string
-	videoOnly := 0
+	videoOnly := len(videoSet)
 	var fileMu sync.Mutex
 	mark := func(f *archiveItem, ok bool) {
 		fileMu.Lock()
@@ -394,39 +419,27 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 
 	// 第一阶段: 视频 STRM(复用 parallelStrings, 8 并发)
 	videoOK := 0
-	for i := range files {
-		ext := strings.ToLower(filepath.Ext(safeRelPath(files[i].Path)))
-		if VIDEO_EXTS[ext] {
-			videoOnly++
-		}
-	}
+	outputConflict := false
 	var progMu sync.Mutex
 	done := 0
-	videoSet := map[string]bool{}
-	for i := range files {
-		ext := strings.ToLower(filepath.Ext(safeRelPath(files[i].Path)))
-		if VIDEO_EXTS[ext] {
-			videoSet[strconv.Itoa(i)] = true
-		}
-	}
 	parallelStrings(videoSet, 8, func(key string) {
 		idx, _ := strconv.Atoi(key)
 		f := &files[idx]
 		rel := safeRelPath(f.Path)
-		ext := strings.ToLower(filepath.Ext(rel))
-		target := filepath.Join(outRoot, relWithoutSuffix(rel, ext)+".strm")
-		os.MkdirAll(filepath.Dir(target), 0o755)
+		target := videoTargets[key]
 		url := a.makePlayURL(serverBase, libIdx[f.FileId], f.Etag, f.Size, filepath.Base(rel))
-		if err := os.WriteFile(target, []byte(url+"\n"), 0o644); err != nil {
-			mark(f, false)
+		err := a.writeArchiveSTRM(target, url)
+		mark(f, err == nil)
+		if err != nil {
 			log.Printf("[归档] STRM 写入失败 %s: %v", target, err)
-		} else {
-			mark(f, true)
-			progMu.Lock()
-			videoOK++
-			progMu.Unlock()
 		}
 		progMu.Lock()
+		if err == nil {
+			videoOK++
+		}
+		if errors.Is(err, errArchiveSTRMConflict) {
+			outputConflict = true
+		}
 		done++
 		d := done
 		progMu.Unlock()
@@ -473,6 +486,15 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 	run.StrmsCreated = okCount
 	run.FailedFiles = failedPaths
 
+	if outputConflict {
+		run.Status = "failed"
+		message := "已有 STRM 指向其他媒体，冲突路径未覆盖，已中止归档"
+		run.Errors = append(run.Errors, message)
+		emit(map[string]any{"message": message, "progress": 100,
+			"result": map[string]any{"status": run.Status, "scanned": len(files), "strms": okCount, "deleted": 0, "failed_files": failedPaths}})
+		return
+	}
+
 	if !job.DeleteAfter {
 		emit(map[string]any{"message": fmt.Sprintf("完成: 生成 STRM %d/%d, 未开启删除", okCount, len(files)), "progress": 100,
 			"result": map[string]any{"status": "ok", "scanned": len(files), "strms": okCount, "deleted": 0, "lib_id": asString(lib["id"])}})
@@ -491,13 +513,45 @@ func (a *App) archiveJobRun(job ArchiveJob, emit func(map[string]any)) {
 
 	// 删除云盘文件
 	emit(map[string]any{"message": "删除云盘文件...", "progress": 80})
-	deleted := a.archiveDelete(driver, files, folders, job)
+	deleted, err := a.archiveDelete(driver, files, folders, job)
 	run.DeletedFiles = deleted
-	log.Printf("[归档] %s: 完成, 删除 %d/%d 个文件", job.Name, deleted, len(files))
-
-	emit(map[string]any{"message": fmt.Sprintf("完成: 生成 STRM %d, 删除云盘文件 %d/%d", okCount, deleted, len(files)), "progress": 100,
-		"result": map[string]any{"status": "ok", "scanned": len(files), "strms": okCount, "deleted": deleted,
+	message := fmt.Sprintf("完成: 生成 STRM %d, 删除云盘文件 %d/%d", okCount, deleted, len(files))
+	if err != nil {
+		run.Status = "failed"
+		run.Errors = append(run.Errors, err.Error())
+		message = fmt.Sprintf("云盘清理失败，已确认删除 %d/%d 个文件：%v", deleted, len(files), err)
+	}
+	log.Printf("[归档] %s: %s", job.Name, message)
+	emit(map[string]any{"message": message, "progress": 100,
+		"result": map[string]any{"status": run.Status, "scanned": len(files), "strms": okCount, "deleted": deleted,
 			"failed_files": failedPaths, "lib_id": asString(lib["id"])}})
+}
+
+var errArchiveSTRMConflict = errors.New("已有 STRM 指向其他媒体")
+
+func (a *App) writeArchiveSTRM(target, playURL string) error {
+	a.archiveSTRMMu.Lock()
+	defer a.archiveSTRMMu.Unlock()
+
+	current, err := os.ReadFile(target)
+	if err == nil {
+		existingURL := strings.TrimSpace(string(current))
+		if existingURL == playURL {
+			return nil
+		}
+		// 重试时库索引可能改变，同一媒体的 STRM 可以继续使用。
+		existing, existingErr := parsePlayRef(existingURL)
+		requested, requestedErr := parsePlayRef(playURL)
+		if existingErr != nil || requestedErr != nil || *existing != *requested {
+			return errArchiveSTRMConflict
+		}
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		return err
+	}
+	return atomicWriteFile(target, []byte(playURL+"\n"), 0o644)
 }
 
 // archiveScan: 并行递归扫描文件夹(BFS, 每层复用 parallelStrings)
@@ -558,17 +612,16 @@ func (a *App) archiveScan(driver *Pan123, folderID int64, rootName string) ([]ar
 }
 
 // archiveDelete: 删除云盘文件。strategy=file 只删 Status==ok 的, 再清空文件夹; folder 整体删目录
-func (a *App) archiveDelete(driver *Pan123, files, folders []archiveItem, job ArchiveJob) int {
+func (a *App) archiveDelete(driver *Pan123, files, folders []archiveItem, job ArchiveJob) (int, error) {
 	clearTrash := job.DeleteMode == "permanent"
 
 	// 策略 folder: 直接删目标文件夹整体(含失败项, 用户显式选择)
 	if job.DeleteStrategy == "folder" {
 		res := driver.deleteFile([]map[string]any{{"FileId": job.PanFolderID}}, clearTrash)
 		if isFinish, _ := res["isFinish"].(bool); isFinish {
-			return len(files)
+			return len(files), nil
 		}
-		log.Printf("[归档] 整体删除目录失败: %v", res["message"])
-		return 0
+		return 0, fmt.Errorf("整体删除目录失败：%v", res["message"])
 	}
 
 	// 策略 file(默认): 只删已成功生成 STRM 的文件
@@ -581,21 +634,26 @@ func (a *App) archiveDelete(driver *Pan123, files, folders []archiveItem, job Ar
 	if len(toDel) > 0 {
 		res := driver.deleteFile(toDel, clearTrash)
 		if isFinish, _ := res["isFinish"].(bool); !isFinish {
-			log.Printf("[归档] 批量删除文件失败(%d 个): %v", len(toDel), res["message"])
+			return 0, fmt.Errorf("批量删除 %d 个文件失败：%v", len(toDel), res["message"])
 		}
 	}
 	// 清理空文件夹(从最深层开始, 实时检查)
+	var cleanupErrors []error
 	for i := len(folders) - 1; i >= 0; i-- {
 		f := folders[i]
 		res := driver.listFilesSingle(f.FileId)
 		if e, ok := res["error"]; ok {
-			log.Printf("[归档] 检查空文件夹失败 %s: %v", f.Path, e)
+			cleanupErrors = append(cleanupErrors, fmt.Errorf("检查空文件夹 %s 失败：%v", f.Path, e))
 			continue
 		}
-		if items, _ := res["items"].([]any); len(items) == 0 {
-			driver.deleteFile([]map[string]any{{"FileId": f.FileId}}, clearTrash)
-			log.Printf("[归档] 已删除空文件夹: %s", f.Path)
+		if items, ok := res["items"].([]any); ok && len(items) == 0 {
+			res := driver.deleteFile([]map[string]any{{"FileId": f.FileId}}, clearTrash)
+			if isFinish, _ := res["isFinish"].(bool); !isFinish {
+				cleanupErrors = append(cleanupErrors, fmt.Errorf("删除空文件夹 %s 失败：%v", f.Path, res["message"]))
+				continue
+			}
+			log.Printf("[归档] 已删除空文件夹 %s", f.Path)
 		}
 	}
-	return len(toDel)
+	return len(toDel), errors.Join(cleanupErrors...)
 }

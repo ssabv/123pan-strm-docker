@@ -105,16 +105,19 @@ func (m *CloudManager) Driver(inv *Invite) (*Pan123, error) {
 
 	driver := NewPan123()
 	if tok, ct := m.loadToken(inv.ID); tok != "" && time.Now().Unix()-ct < 25*24*60*60 {
-		driver.setAccessToken(tok)
+		driver.restoreSession(inv.PanUsername, password, tok)
 	}
 
 	m.loginMu.Lock()
 	defer m.loginMu.Unlock()
-	if driver.getAccessToken() == "" || !m.ping(driver) {
+	initialToken := driver.getAccessToken()
+	if initialToken == "" || !m.ping(driver) {
 		if !driver.doLogin(inv.PanUsername, password) {
 			return nil, errors.New("该邀请码绑定的 123 网盘登录失败，请重新绑定或检查账号密码")
 		}
-		m.saveToken(inv.ID, driver.getAccessToken())
+	}
+	if token := driver.getAccessToken(); token != initialToken {
+		m.saveToken(inv.ID, token)
 	}
 
 	m.mu.Lock()

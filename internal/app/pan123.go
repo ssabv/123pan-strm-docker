@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -42,7 +43,9 @@ func getActionUrl(actionName string) string {
 }
 
 type Pan123 struct {
+	tokenMu     sync.RWMutex
 	accessToken string
+	loginMu     sync.Mutex
 	username    string
 	password    string
 	headers     map[string]string
@@ -52,12 +55,11 @@ type Pan123 struct {
 func NewPan123() *Pan123 {
 	return &Pan123{
 		headers: map[string]string{
-			"origin":        "https://yun.123pan.com",
-			"referer":       "https://yun.123pan.com/",
-			"authorization": "",
-			"user-agent":    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
-			"platform":      "web",
-			"app-version":   "3",
+			"origin":      "https://yun.123pan.com",
+			"referer":     "https://yun.123pan.com/",
+			"user-agent":  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
+			"platform":    "web",
+			"app-version": "3",
 		},
 		client: &http.Client{Timeout: 60 * time.Second},
 	}
@@ -69,17 +71,35 @@ func (p *Pan123) sleepTime() time.Duration {
 }
 
 func (p *Pan123) setAccessToken(token string) {
+	p.tokenMu.Lock()
+	defer p.tokenMu.Unlock()
 	p.accessToken = token
-	p.headers["authorization"] = "Bearer " + token
 }
 
 func (p *Pan123) getAccessToken() string {
+	p.tokenMu.RLock()
+	defer p.tokenMu.RUnlock()
 	return p.accessToken
 }
 
+func (p *Pan123) restoreSession(username, password, token string) {
+	p.loginMu.Lock()
+	defer p.loginMu.Unlock()
+	p.username, p.password = username, password
+	p.setAccessToken(token)
+}
+
 func (p *Pan123) doLogin(username, password string) bool {
+	p.loginMu.Lock()
+	defer p.loginMu.Unlock()
 	p.username = username
 	p.password = password
+	return p.login()
+}
+
+// login requires loginMu to be held by the caller.
+func (p *Pan123) login() bool {
+	username, password := p.username, p.password
 	var payload map[string]any
 	if strings.Contains(username, "@") && strings.Contains(strings.Split(username, "@")[1], ".") {
 		payload = map[string]any{"mail": username, "password": password, "type": 2}
@@ -104,7 +124,7 @@ func (p *Pan123) doLogin(username, password string) bool {
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := p.client.Do(req)
 	if err != nil {
-		p.accessToken = ""
+		p.setAccessToken("")
 		return false
 	}
 	defer resp.Body.Close()
@@ -119,34 +139,38 @@ func (p *Pan123) doLogin(username, password string) bool {
 		token, _ = dt["token"].(string)
 	}
 	if token != "" {
-		p.accessToken = token
-		p.headers["authorization"] = "Bearer " + token
+		p.setAccessToken(token)
 		log.Printf("[123] 登录成功")
 		return true
 	}
 	log.Printf("[123] 登录失败: %s", truncate(string(data), 200))
-	p.accessToken = ""
+	p.setAccessToken("")
 	return false
+}
+
+func (p *Pan123) refreshAccessToken(expired string) bool {
+	p.loginMu.Lock()
+	defer p.loginMu.Unlock()
+	if current := p.getAccessToken(); current != "" && current != expired {
+		return true
+	}
+	return p.username != "" && p.password != "" && p.login()
 }
 
 // requestJSON: 统一请求封装，token 失效(code=401)自动重登一次
 func (p *Pan123) requestJSON(method, actionURL string, params url.Values, jsonBody any) (map[string]any, error) {
-	data, err := p.doRequest(method, actionURL, params, jsonBody)
+	token := p.getAccessToken()
+	data, err := p.doRequest(method, actionURL, params, jsonBody, token)
 	if err != nil {
 		return nil, err
 	}
-	if code, _ := data["code"].(float64); code == 401 && p.username != "" && p.password != "" {
-		if p.doLogin(p.username, p.password) {
-			data, err = p.doRequest(method, actionURL, params, jsonBody)
-			if err != nil {
-				return nil, err
-			}
-		}
+	if code, _ := data["code"].(float64); code == 401 && p.refreshAccessToken(token) {
+		return p.doRequest(method, actionURL, params, jsonBody, p.getAccessToken())
 	}
 	return data, nil
 }
 
-func (p *Pan123) doRequest(method, actionURL string, params url.Values, jsonBody any) (map[string]any, error) {
+func (p *Pan123) doRequest(method, actionURL string, params url.Values, jsonBody any, token string) (map[string]any, error) {
 	var req *http.Request
 	var err error
 	if jsonBody != nil {
@@ -167,6 +191,9 @@ func (p *Pan123) doRequest(method, actionURL string, params url.Values, jsonBody
 	}
 	for k, v := range p.headers {
 		req.Header.Set(k, v)
+	}
+	if token != "" {
+		req.Header.Set("authorization", "Bearer "+token)
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
@@ -235,13 +262,6 @@ func (p *Pan123) listFilesSingle(parentFileId int64) map[string]any {
 			if next == "-1" || len(infoList) == 0 {
 				break
 			}
-		} else if code == 401 && p.username != "" && p.password != "" {
-			if p.doLogin(p.username, p.password) {
-				body["_page"] = 0
-				allItems = []any{}
-				continue
-			}
-			return map[string]any{"error": "登录状态失效，请检查账号密码"}
 		} else {
 			msg, _ := rd["message"].(string)
 			if msg == "" {
@@ -401,7 +421,7 @@ func (p *Pan123) deleteFile(fileList []map[string]any, clearTrash bool) map[stri
 	if err != nil {
 		return map[string]any{"isFinish": false, "message": "删除文件请求发生异常: " + err.Error()}
 	}
-	if code, _ := rd["code"].(float64); code == 0 {
+	if code, ok := rd["code"].(float64); ok && code == 0 {
 		if !clearTrash {
 			log.Printf("[123] 移入回收站成功: %d 个文件", len(fileList))
 			return map[string]any{"isFinish": true, "message": "删除文件成功"}
