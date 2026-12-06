@@ -98,14 +98,29 @@ func (e *EmbyClient) UserByID(token, userID string) (*EmbyUser, error) {
 }
 
 type EmbySession struct {
-	UserID   string `json:"UserId"`
-	DeviceID string `json:"DeviceId"`
+	UserID      string `json:"UserId"`
+	DeviceID    string `json:"DeviceId"`
+	AccessToken string `json:"AccessToken"`
 }
 
 // Sessions 用客户端 token 查会话列表（无 UserId 提示时的兜底识别）。
 func (e *EmbyClient) Sessions(token string) ([]EmbySession, error) {
 	var out []EmbySession
 	if _, err := e.do(http.MethodGet, "/Sessions", nil, nil, token, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// SessionsByAPIKey 用服务端 API Key 查全部会话。Emby 只对管理员/API Key
+// 在会话里返回 AccessToken，可按 token 精确匹配会话主人——这是唯一能
+// 区分同设备多账号的识别方式（按 DeviceId 猜会把管理员/邀请用户认反）。
+func (e *EmbyClient) SessionsByAPIKey() ([]EmbySession, error) {
+	if strings.TrimSpace(e.APIKey) == "" {
+		return nil, errors.New("未配置 Emby API Key")
+	}
+	var out []EmbySession
+	if _, err := e.do(http.MethodGet, "/Sessions", nil, nil, "", &out); err != nil {
 		return nil, err
 	}
 	return out, nil

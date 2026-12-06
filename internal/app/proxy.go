@@ -371,28 +371,38 @@ func userIDHint(r *http.Request, body []byte) string {
 	return ""
 }
 
-func deviceIDHint(r *http.Request) string {
-	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
-		if v := authParam(auth, "DeviceId"); v != "" {
-			return v
-		}
-	}
-	return r.URL.Query().Get("DeviceId")
-}
-
 // identity 返回 (embyUserID, token)。token 为空说明请求没带身份。
 // Emby 没有 /Users/Me（会把 "Me" 当 Guid 报 500），识别顺序：
-//  1. 请求里的 UserId 提示 + 用 token 调 /Users/{Id} 核验（非管理员只能查自己，防伪造）；
-//  2. /Users/Me（Jellyfin 兼容）；
-//  3. /Sessions 按 DeviceId 匹配，或会话只属于一个用户时采用。
+//  1. API Key 查 /Sessions，按 AccessToken 精确匹配 token 主人；
+//  2. 请求里的 UserId 提示 + 用 token 调 /Users/{Id} 核验；
+//  3. /Users/Me（Jellyfin 兼容）；
+//  4. 客户端 token 查 /Sessions，同样只认 AccessToken 精确匹配。
+//
+// 绝不能按 DeviceId 猜：同一台设备登录过管理员和邀请用户两个账号时，
+// /Sessions 里两个会话 DeviceId 相同，按设备取第一个会把两人认反——
+// 管理员被当邀请用户拒绝外部 STRM、邀请用户被当管理员放行。
 func (p *EmbyProxy) identity(r *http.Request) (string, string) {
 	return p.identityWithBody(r, nil)
+}
+
+func sessionUserByToken(sessions []EmbySession, tok string) string {
+	for _, sess := range sessions {
+		if sess.UserID != "" && sess.AccessToken != "" && sess.AccessToken == tok {
+			return sess.UserID
+		}
+	}
+	return ""
 }
 
 func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, string) {
 	tok := extractEmbyToken(r)
 	if tok == "" {
 		return "", ""
+	}
+	if sessions, err := p.client.SessionsByAPIKey(); err == nil {
+		if uid := sessionUserByToken(sessions, tok); uid != "" {
+			return uid, tok
+		}
 	}
 	if hint := userIDHint(r, body); hint != "" {
 		if u, err := p.client.UserByID(tok, hint); err == nil {
@@ -405,21 +415,8 @@ func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, stri
 		return u.ID, tok
 	}
 	if sessions, err := p.client.Sessions(tok); err == nil {
-		dev := deviceIDHint(r)
-		users := map[string]bool{}
-		for _, sess := range sessions {
-			if sess.UserID == "" {
-				continue
-			}
-			if dev != "" && sess.DeviceID == dev {
-				return sess.UserID, tok
-			}
-			users[sess.UserID] = true
-		}
-		if dev == "" && len(users) == 1 {
-			for uid := range users {
-				return uid, tok
-			}
+		if uid := sessionUserByToken(sessions, tok); uid != "" {
+			return uid, tok
 		}
 	} else {
 		log.Printf("[反代] 通过 token 解析用户失败: %v", err)
@@ -512,7 +509,25 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 	}
 	uid, _ := p.identityWithBody(r, reqBody)
 	if uid == "" {
-		// 没有身份就不改写，避免把直链暴露给未认证请求
+		// 身份识别失败时绝不能原样返回外部/本地来源：原样返回等于让
+		// Emby 中转播放并泄露外部直链，邀请用户反而能播。直接拦截；
+		// 本项目 STRM 保持原样返回的旧兜底。
+		for _, s := range sources {
+			ms, ok := s.(map[string]any)
+			if !ok {
+				continue
+			}
+			itemID, _ := ms["ItemId"].(string)
+			if itemID == "" {
+				itemID = pathBaseItemID(r.URL.Path)
+			}
+			msPath, _ := ms["Path"].(string)
+			msID0, _ := ms["Id"].(string)
+			msProtocol, _ := ms["Protocol"].(string)
+			if p.classifySource(itemID, msID0, msPath, msProtocol) != mediaProject {
+				return nil, true, nil
+			}
+		}
 		return nil, false, fmt.Errorf("未能识别请求用户")
 	}
 	inv, inactive := p.lookupPlayUser(uid)
