@@ -221,7 +221,7 @@ type EmbyProxy struct {
 	resolver PlaybackResolver
 
 	cache        *directLinkCache
-	prefetchSem  chan struct{} // 浏览预提取全局并发上限
+	prefetchSem  chan struct{} // 详情预提取全局并发上限
 	inflightMu   sync.Mutex
 	inflight     map[string]bool
 	prefetchDone chan struct{} // 仅测试同步用
@@ -284,8 +284,8 @@ func (p *EmbyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.handleStream(w, r)
 	case gatedPlaybackKind(mp) != "":
 		p.handleGatedPlayback(w, r, mp)
-	case p.opt.PrefetchEnable && isBrowsePath(mp, r.Method):
-		p.handleBrowse(w, r)
+	case p.opt.PrefetchEnable && isDetailPath(mp, r.Method):
+		p.handleDetail(w, r)
 	default:
 		p.rp.ServeHTTP(w, r)
 	}
