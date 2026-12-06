@@ -474,6 +474,9 @@ func (s *InviteStore) ByEmbyUser(embyUserID string) (*Invite, bool) {
 // 区分「从未绑定」（errInviteNotClaimed，可按配置回退）与
 // 「绑定过但已到期/撤销」（errInviteNotActive，必须拒绝，不得回退项目账号，H1）。
 func (s *InviteStore) ActiveByEmbyUser(embyUserID string) (*Invite, error) {
+	if s == nil {
+		return nil, errInviteNotActive
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := time.Now().Unix()
@@ -597,6 +600,9 @@ func (s *InviteStore) Renew(id string, days int) error {
 }
 
 func (s *InviteStore) MarkPlayed(id string) {
+	if s == nil {
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if inv := s.invites[id]; inv != nil {
@@ -707,11 +713,17 @@ func (s *InviteStore) Decrypt(enc string) (string, error) {
 
 // Sign 生成播放直链的签名，防止用户拿别人的 uid 构造链接蹭账号
 func (s *InviteStore) Sign(parts ...string) string {
+	if s == nil {
+		return ""
+	}
 	mac := hmacSHA256(s.key, []byte(strings.Join(parts, "|")))
 	return base64.RawURLEncoding.EncodeToString(mac)
 }
 
 func (s *InviteStore) VerifySign(sig string, parts ...string) bool {
+	if s == nil || sig == "" {
+		return false
+	}
 	want := s.Sign(parts...)
 	return subtleCompare(want, sig)
 }

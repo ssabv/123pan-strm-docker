@@ -159,6 +159,9 @@ func (m *CloudManager) cacheFolder(inv *Invite, driver *Pan123) (int64, error) {
 // Resolve 用该用户账号秒传 + 取直链，返回可 302 的最终地址。
 // name 必须是纯文件名（123 接口不接受带目录）。
 func (m *CloudManager) Resolve(inv *Invite, name, etag string, size int64) (string, error) {
+	if m == nil || inv == nil {
+		return "", errors.New("邀请码服务暂不可用")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return "", errors.New("缺少媒体文件名")
@@ -170,7 +173,14 @@ func (m *CloudManager) Resolve(inv *Invite, name, etag string, size int64) (stri
 
 	cacheKey := inv.ID + "|" + etag + "|" + fmt.Sprintf("%d", size)
 	m.mu.Lock()
-	if c, ok := m.links[cacheKey]; ok && time.Now().Before(c.expiresAt) && c.url != "" {
+	// 顺手清过期直链，避免不同 etag 的条目只增不减（播放不是热路径）
+	now := time.Now()
+	for k, c := range m.links {
+		if !now.Before(c.expiresAt) {
+			delete(m.links, k)
+		}
+	}
+	if c, ok := m.links[cacheKey]; ok && c.url != "" {
 		m.mu.Unlock()
 		return c.url, nil
 	}
@@ -310,6 +320,9 @@ func TestCredential(username, password string) error {
 
 // DropSession 用户换绑后清掉旧会话
 func (m *CloudManager) DropSession(inviteID string) {
+	if m == nil {
+		return
+	}
 	m.mu.Lock()
 	delete(m.sessions, inviteID)
 	for k := range m.links {

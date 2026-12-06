@@ -25,7 +25,7 @@
 在原项目上补了三块，实现「一份媒体库，多人各用各的 123 网盘」：
 
 - **Emby 反代**（默认 8097）：改写 `PlaybackInfo`，`Path` / `DirectStreamUrl` 指向带用户签名的播放地址，STRM 直接 302 到 123 CDN。
-- **邀请码**：主页 SPA 的「邀请码」页由管理员直接创建用户（开 Emby 账号并绑定其 123 网盘账号），公开注册默认关闭（`INVITE_PUBLIC_REGISTER=true` 才开放 `/invite` 自助开户）；旧 `/admin` 地址鉴权后跳转到 `/#/invites`。只存 SHA-256，明文只在生成时返回一次。
+- **邀请码**：主页 SPA 的「邀请码」页由管理员直接创建用户（开 Emby 账号并绑定其 123 网盘账号），公开注册默认关闭（`INVITE_PUBLIC_REGISTER=true` 才开放 `/invite` 自助开户）；旧 `/admin` 地址直接跳转到 `/#/invites`（管理页不做鉴权，不要开放公网）。管理员创建用户不生成邀请码；仅开启公开注册时才有邀请码流程，邀请码只存 SHA-256。
 - **按用户播放**：播放请求 → Emby token 换用户 ID → 邀请码绑定 → 用**该用户自己的 123 账号**秒传取直链；到期/撤销立即停播。本地文件和别的软件生成的 STRM 只有管理员（未绑定邀请码的账号）能播，反代透传给 Emby 正常处理；邀请用户播放/转码/下载一律拒绝。
 
 客户端只填反代地址（如 `http://NAS:8097`），不要直连 Emby 8096，否则会绕过按用户播放。
@@ -111,6 +111,7 @@ docker compose up -d
 | 管理页 | 不做鉴权（不开放公网使用），不要把管理端口暴露到公网 |
 | `TRUSTED_PROXIES` | 可信反代 IP/CIDR（逗号分隔）；只有直连对端在名单内才信任 `X-Forwarded-For`，默认不信任 |
 | `CORS_ALLOWED_ORIGINS` | 允许跨域的完整 Origin（逗号分隔）；默认仅同源，跨站写请求会被拒绝 |
+| `PLAY_EXTRA_HOSTS` | 旧 `server_base` 生成的本项目 STRM 主机（逗号分隔 `host` 或 `host:port`，无端口按管理端口）；主机对不上的 `/play` 格式 STRM 按外部 STRM 处理，邀请用户拒绝 |
 | STRM 播放链接 | 无签名、永不过期：新生成 STRM 为旧无签名格式，直连 `/play` 可播（不开反代也行）；已有带签名 STRM 继续兼容播放；旧 `PLAY_LINK_TTL_HOURS` / `PROXY_LINK_TTL_HOURS` 配置忽略、不再生效 |
 | 123 直链 | 不做域名白名单，任意 CDN 域名/http/公网 IP 直链均可播（内网地址仍拒绝） |
 

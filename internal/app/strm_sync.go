@@ -188,8 +188,20 @@ func (a *App) syncCore(expectedStrm, expectedSubs map[string]bool, strmMap, subM
 		}
 		fileName := filepath.Base(safeRelPath(asString(fileInfo["path"])))
 		url := a.makePlayURL(serverBase, int(firstInt64(fileInfo, "idx")), asString(fileInfo["etag"]), firstInt64(fileInfo, "size"), fileName)
-		os.MkdirAll(filepath.Dir(strmPath), 0o755)
-		os.WriteFile(strmPath, []byte(url+"\n"), 0o644)
+		if err := os.MkdirAll(filepath.Dir(strmPath), 0o755); err != nil {
+			mu.Lock()
+			result["errors"] = append(result["errors"].([]string), "生成 STRM 失败 "+strmPath+": "+err.Error())
+			mu.Unlock()
+			log.Printf("[同步] STRM 写盘失败 %s: %v", strmPath, err)
+			return
+		}
+		if err := os.WriteFile(strmPath, []byte(url+"\n"), 0o644); err != nil {
+			mu.Lock()
+			result["errors"] = append(result["errors"].([]string), "生成 STRM 失败 "+strmPath+": "+err.Error())
+			mu.Unlock()
+			log.Printf("[同步] STRM 写盘失败 %s: %v", strmPath, err)
+			return
+		}
 		mu.Lock()
 		result["created_strm"] = append(result["created_strm"].([]string), relOf(strmPath))
 		mu.Unlock()
