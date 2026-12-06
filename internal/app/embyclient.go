@@ -118,6 +118,17 @@ func (e *EmbyClient) UserByIDAdmin(userID string) (*EmbyUser, error) {
 	return &u, nil
 }
 
+// ListUsers 列全部用户（管理员/API Key 凭据）。管理员级凭据认不出
+// 具体主人时，用它找唯一管理员，避免把管理员认成 UserId 提示里的
+// 邀请用户。
+func (e *EmbyClient) ListUsers(token string) ([]EmbyUser, error) {
+	var out []EmbyUser
+	if _, err := e.do(http.MethodGet, "/Users", nil, nil, token, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 type EmbySession struct {
 	UserID      string `json:"UserId"`
 	DeviceID    string `json:"DeviceId"`
