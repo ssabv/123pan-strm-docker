@@ -451,17 +451,24 @@ func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, stri
 func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok string, strong bool) {
 	toks := extractEmbyTokens(r)
 	if len(toks) == 0 {
+		log.Printf("[反代] 身份识别失败: 请求未带 Emby token path=%s", r.URL.Path)
 		return "", "", false
 	}
 	hint := userIDHint(r, body)
 	// 候选按可信度排序，第一个能解析的即当前会话：不能让后面
 	// 缓存 URL 里的邀请 api_key（强证据）盖掉前面管理员会话
 	// token 的弱证据解析结果，否则又认反。
+	var reasons []string
 	for _, t := range toks {
-		if u, st := p.resolveTokenIdentity(t, hint); u != "" {
+		if u, st, reason := p.resolveTokenIdentity(t, hint); u != "" {
 			return u, t, st
+		} else if reason != "" {
+			reasons = append(reasons, reason)
 		}
 	}
+	// 只打原因不打 token：删光邀请用户还被拒时，靠这行定位是
+	// API Key 错、Sessions 无 AccessToken 还是提示核验失败。
+	log.Printf("[反代] 身份识别失败 path=%s hint=%s 原因: %s", r.URL.Path, hint, strings.Join(reasons, "; "))
 	return "", toks[0], false
 }
 
@@ -474,52 +481,127 @@ func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok str
 // 所以：先按会话 AccessToken 精确匹配；匹配不到时，若 token 是
 // 管理员级凭据（等于服务端 API Key，或能看到别人会话的
 // AccessToken），绝不接受非管理员的 UserId 提示，改认唯一管理员。
-func (p *EmbyProxy) resolveTokenIdentity(tok, hint string) (string, bool) {
-	adminLevel := p.client != nil && p.client.APIKey != "" && tok == p.client.APIKey
+func (p *EmbyProxy) resolveTokenIdentity(tok, hint string) (string, bool, string) {
+	if p.client == nil {
+		return "", false, "Emby 客户端未初始化"
+	}
+	var reasons []string
+	adminLevel := p.client.APIKey != "" && tok == p.client.APIKey
+	// Sessions(tok) 成功时会话所属用户集合：非管理员 token 只能看到
+	// 自己会话，唯一用户即主人；管理员 token 能看到全部。
+	var sessionUsers []string
 	if !adminLevel {
 		if sessions, err := p.client.SessionsByAPIKey(); err == nil {
 			if uid := sessionUserByToken(sessions, tok); uid != "" {
-				return uid, true
+				return uid, true, ""
 			}
+			reasons = append(reasons, "API Key 会话列表无此 token 的 AccessToken（Emby 可能不返回该字段）")
+		} else {
+			reasons = append(reasons, fmt.Sprintf("API Key 查 Sessions 失败: %v", err))
 		}
 		if sessions, err := p.client.Sessions(tok); err == nil {
 			if uid := sessionUserByToken(sessions, tok); uid != "" {
-				return uid, true
+				return uid, true, ""
 			}
+			seen := map[string]bool{}
 			for _, sess := range sessions {
 				if sess.AccessToken != "" && sess.AccessToken != tok {
 					adminLevel = true // 能看到别人会话的 token，必是管理员级
-					break
+				}
+				if sess.UserID != "" && !seen[normalizeEmbyUserID(sess.UserID)] {
+					seen[normalizeEmbyUserID(sess.UserID)] = true
+					sessionUsers = append(sessionUsers, sess.UserID)
 				}
 			}
+			if len(sessions) == 0 {
+				reasons = append(reasons, "Sessions 返回空列表")
+			}
+		} else {
+			reasons = append(reasons, fmt.Sprintf("token 查 Sessions 失败: %v", err))
 		}
 	}
 	if hint != "" {
 		if u, err := p.client.UserByID(tok, hint); err == nil {
 			if !adminLevel {
 				// 非管理员 token 只能查自己，核验成功即本人
-				return u.ID, true
+				return u.ID, true, ""
 			}
 			if u.Policy.IsAdministrator {
-				return u.ID, false
+				return u.ID, false, ""
 			}
 			log.Printf("[反代] 管理员级凭据带非管理员 UserId 提示，忽略提示 user=%s", hint)
-		} else if !adminLevel {
-			log.Printf("[反代] UserId 提示核验失败: %v", err)
+		} else {
+			reasons = append(reasons, fmt.Sprintf("UserId 提示核验失败: %v", err))
 		}
+	} else {
+		reasons = append(reasons, "请求无 UserId 提示")
 	}
 	if !adminLevel {
-		if u, err := p.client.UserByToken(tok); err == nil {
-			return u.ID, true
+		// Emby 不返回 AccessToken、客户端不带 UserId 提示时上面的
+		// 路径全断（删光邀请用户仍显示“仅管理员”就是这条）。
+		// 兜底判定 token 等级：能列全部用户的是管理员级凭据；
+		// 列不了的是普通用户，其 Sessions 唯一用户即主人。
+		if users, err := p.client.ListUsers(tok); err == nil && hasAdministrator(users) {
+			adminLevel = true
+			if uid := soleAdministratorFrom(users); uid != "" {
+				return uid, false, ""
+			}
+			reasons = append(reasons, "管理员级凭据但管理员不唯一，无法确定主人")
+		} else if err == nil {
+			// 列得到用户但里面没有管理员：是非管理员的受限列表，
+			// 唯一用户即主人，否则靠 Sessions 唯一用户判定。
+			if len(users) == 1 {
+				return users[0].ID, true, ""
+			}
+			if len(sessionUsers) == 1 {
+				return sessionUsers[0], true, ""
+			}
+			reasons = append(reasons, "非管理员级凭据且会话用户不唯一，无法确定主人")
+		} else {
+			reasons = append(reasons, fmt.Sprintf("token 列用户失败（非管理员级）: %v", err))
+			if len(sessionUsers) == 1 {
+				return sessionUsers[0], true, ""
+			}
+			if len(sessionUsers) > 1 {
+				reasons = append(reasons, "Sessions 含多个用户且无 AccessToken，无法确定主人")
+			}
 		}
-		return "", false
+		if u, err := p.client.UserByToken(tok); err == nil {
+			return u.ID, true, ""
+		} else {
+			reasons = append(reasons, fmt.Sprintf("/Users/Me 失败: %v", err))
+		}
+		return "", false, strings.Join(reasons, "; ")
 	}
 	// 管理员级凭据但认不出具体管理员：只有一个管理员时认他，
 	// 多个则宁可认不出（拦截），也不能认成邀请用户。
 	if uid := p.soleAdministratorID(tok); uid != "" {
-		return uid, false
+		return uid, false, ""
 	}
-	return "", false
+	reasons = append(reasons, "管理员级凭据但列用户失败或管理员不唯一")
+	return "", false, strings.Join(reasons, "; ")
+}
+
+func hasAdministrator(users []EmbyUser) bool {
+	for _, u := range users {
+		if u.Policy.IsAdministrator {
+			return true
+		}
+	}
+	return false
+}
+
+func soleAdministratorFrom(users []EmbyUser) string {
+	found := ""
+	for _, u := range users {
+		if u.Policy.IsAdministrator {
+			if found != "" && !sameEmbyUserID(found, u.ID) {
+				return ""
+			}
+			found = u.ID
+		}
+	}
+	return found
 }
 
 func (p *EmbyProxy) soleAdministratorID(tok string) string {
@@ -569,10 +651,15 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 
 	if resp.StatusCode == http.StatusOK {
 		rewritten, blocked, err := p.rewritePlaybackInfo(raw, r, body)
-		if blocked {
-			// 邀请用户请求本地/外部媒体（或已到期）：不回 MediaSources，
-			// 避免把本地路径/外部直链泄露给无权播放的人。
-			http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
+		if blocked != "" {
+			// 不回 MediaSources，避免把本地路径/外部直链泄露给无权
+			// 播放的人。文案按真实原因分：身份识别失败不能再显示
+			// “仅管理员”（删光邀请用户还被拒就是被这句误导）。
+			status := http.StatusForbidden
+			if strings.HasPrefix(blocked, "无法识别播放用户") {
+				status = http.StatusUnauthorized
+			}
+			http.Error(w, blocked, status)
 			return
 		}
 		if err == nil {
@@ -616,15 +703,15 @@ func isHopHeader(k string) bool {
 //   - 本地文件：只有管理员能播，原样返回让 Emby 正常处理；邀请用户拦截；
 //   - 到期/撤销用户一律拦截。
 //
-// 返回 blocked=true 时调用方回 403 且不透传上游响应。
-func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []byte) ([]byte, bool, error) {
+// 返回 blocked 非空时调用方按文案拦截且不透传上游响应。
+func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []byte) ([]byte, string, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, false, err
+		return nil, "", err
 	}
 	sources, ok := payload["MediaSources"].([]any)
 	if !ok || len(sources) == 0 {
-		return nil, false, fmt.Errorf("响应中没有 MediaSources")
+		return nil, "", fmt.Errorf("响应中没有 MediaSources")
 	}
 	uid, tok := p.identityWithBody(r, reqBody)
 	if uid == "" {
@@ -644,14 +731,16 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 			msID0, _ := ms["Id"].(string)
 			msProtocol, _ := ms["Protocol"].(string)
 			if p.classifySource(itemID, msID0, msPath, msProtocol) != mediaProject {
-				return nil, true, nil
+				log.Printf("[反代] PlaybackInfo 身份识别失败，拦截外部/本地媒体 item=%s", itemID)
+				return nil, "无法识别播放用户，请重新登录 Emby 后再试", nil
 			}
 		}
-		return nil, false, fmt.Errorf("未能识别请求用户")
+		return nil, "", fmt.Errorf("未能识别请求用户")
 	}
 	inv, inactive := p.lookupPlayUserWithToken(uid, tok)
 	if inactive {
-		return nil, true, nil
+		log.Printf("[反代] PlaybackInfo 拒绝到期/撤销用户 user=%s", uid)
+		return nil, errInviteNotActive.Error(), nil
 	}
 	exp := time.Now().Add(p.opt.LinkTTL).Unix()
 
@@ -705,15 +794,16 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		changed = true
 	}
 	if len(kept) == 0 {
-		return nil, true, nil
+		log.Printf("[反代] PlaybackInfo 拒绝邀请用户播放外部/本地媒体 user=%s", uid)
+		return nil, "该媒体仅管理员可播放", nil
 	}
 	if !changed {
 		// 管理员播本地媒体：原样返回
-		return raw, false, nil
+		return raw, "", nil
 	}
 	payload["MediaSources"] = kept
 	out, err := json.Marshal(payload)
-	return out, false, err
+	return out, "", err
 }
 
 // ---------- 媒体来源分类与播放权限 ----------
@@ -769,9 +859,16 @@ func (p *EmbyProxy) isEmbyAdministrator(uid, tok string) bool {
 
 	u, err := p.client.UserByIDAdmin(uid)
 	if err != nil && tok != "" {
-		u, err = p.client.UserByID(tok, uid)
+		var err2 error
+		u, err2 = p.client.UserByID(tok, uid)
+		if err2 != nil {
+			log.Printf("[反代] 管理员标记查询失败 user=%s APIKey查: %v; 会话token查: %v", uid, err, err2)
+			return false
+		}
+		err = nil
 	}
 	if err != nil || u == nil || !sameEmbyUserID(u.ID, uid) {
+		log.Printf("[反代] 管理员标记查询失败 user=%s: %v", uid, err)
 		return false
 	}
 	isAdmin := u.Policy.IsAdministrator
@@ -1106,10 +1203,15 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		// 强证据认出本人，以本人为准：同设备切账号后缓存的旧签名
 		// 链接（u=邀请用户）不能把管理员认成邀请用户；反之邀请用户
 		// 拿管理员的签名链接也不能冒充管理员。认不出才用签名 uid。
-		if tokUID, tok2, strong := p.identityDetailed(r, nil); tokUID != "" && !sameEmbyUserID(tokUID, uid) &&
-			(strong || p.isEmbyAdministrator(tokUID, tok2)) {
-			log.Printf("[播放] 签名 uid 与当前会话用户不一致，以当前会话为准 signed=%s session=%s", uid, tokUID)
-			uid, tok = tokUID, tok2
+		if tokUID, tok2, strong := p.identityDetailed(r, nil); tokUID != "" {
+			if sameEmbyUserID(tokUID, uid) {
+				// 会话 token 要留给管理员标记查询：只靠签名 uid 时
+				// tok 为空，API Key 又没配/配错，管理员会被当邀请拒绝。
+				tok = tok2
+			} else if strong || p.isEmbyAdministrator(tokUID, tok2) {
+				log.Printf("[播放] 签名 uid 与当前会话用户不一致，以当前会话为准 signed=%s session=%s", uid, tokUID)
+				uid, tok = tokUID, tok2
+			}
 		}
 	} else {
 		uid, tok = p.identity(r)
