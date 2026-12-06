@@ -847,6 +847,7 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 	// 改写成功的本项目来源：改写完成后后台预解析当前集，stream 命中缓存
 	type currentTarget struct{ itemID, content string }
 	var currents []currentTarget
+	var externals []currentTarget
 	for _, s := range sources {
 		ms, ok := s.(map[string]any)
 		if !ok {
@@ -907,6 +908,9 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 		if kind == mediaProject && content != "" {
 			currents = append(currents, currentTarget{itemID, content})
 		}
+		if kind == mediaExternalHTTP && content != "" {
+			externals = append(externals, currentTarget{itemID, content})
+		}
 		log.Printf("[播放] PlaybackInfo 改写直链 item=%s 分类=%s 角色=%s adm=%s", itemID, kind, playRole(inv, inactive), adm)
 	}
 	log.Printf("[播放] PlaybackInfo 完成 user=%s 角色=%s 保留来源=%d/%d 改写=%v", uid, playRole(inv, inactive), len(kept), len(sources), changed)
@@ -925,6 +929,17 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 	}
 	// 改写成功：后台预解析当前集（不阻塞 PlaybackInfo 响应）。
 	// 管理员回退关闭时本项目 STRM 本就播不了，不拿项目账号预解析。
+	// 外部 STRM（仅管理员到这里）：后台预解析最终直链缓存，stream 命中 302
+	{
+		seen := map[string]bool{}
+		for _, c := range externals {
+			if seen[c.itemID+"\x00"+c.content] {
+				continue
+			}
+			seen[c.itemID+"\x00"+c.content] = true
+			p.prefetchExternal(uid, c.itemID, c.content, r.UserAgent())
+		}
+	}
 	if inv != nil || p.opt.FallbackGlobal {
 		seen := map[string]bool{}
 		for _, c := range currents {
@@ -1501,9 +1516,10 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		// 管理员：照 MediaWarp VideosHandler 302 到 STRM 内容 URL，客户端
 		// 直连源站，不走 Emby 中转。外部 STRM 常指向局域网 Alist/OpenList，
 		// 不做内网地址拒绝（MediaWarp 也不拦；仅管理员可达，邀请已拒绝）。
-		log.Printf("[播放] 外部 STRM 302 item=%s user=%s 目标域名=%s", itemID, uid, urlHostOnly(content))
+		target := p.resolveExternalCached(uid, itemID, content, r.UserAgent())
+		log.Printf("[播放] 外部 STRM 302 item=%s user=%s 目标域名=%s", itemID, uid, urlHostOnly(target))
 		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, content, http.StatusFound)
+		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
 	if kind != mediaProject {
