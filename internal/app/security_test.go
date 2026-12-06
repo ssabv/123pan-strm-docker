@@ -54,11 +54,11 @@ func TestManagementAPIsRequireAuth(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("带凭据读配置应 200，实际 %d: %s", rec.Code, rec.Body.String())
 	}
-	// 邀请页仍公开
+	// 公开注册默认关闭，邀请页不开放
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/invite", nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("邀请页应公开，实际 %d", rec.Code)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("公开注册默认关闭，邀请页应 404，实际 %d", rec.Code)
 	}
 }
 
@@ -208,6 +208,7 @@ func TestCORSAndCSRF(t *testing.T) {
 
 // H5: 未配置可信反代时 XFF 不能绕过限流；verify 有限流
 func TestXFFCannotBypassRateLimit(t *testing.T) {
+	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
 	t.Setenv("TRUSTED_PROXIES", "")
 	app := newTestAppForHTTP(t)
 	h := app.handler()

@@ -105,6 +105,7 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/admin", a.adminAuth(a.handleAdminPage))
 	mux.HandleFunc("/api/admin/stats", a.adminAuth(a.handleAdminStats))
 	mux.HandleFunc("/api/admin/invites", a.adminAuth(a.handleAdminInvites))
+	mux.HandleFunc("/api/admin/users", a.adminAuth(a.handleAdminCreateUser))
 	mux.HandleFunc("/api/admin/invites/", a.adminAuth(a.handleAdminInviteItem))
 
 	// 定时归档（同样统一鉴权，C1）
@@ -895,7 +896,11 @@ func RunServer() {
 		addr = host + ":" + cfg.DefaultPort
 	}
 	fmt.Printf("STRM API: http://127.0.0.1:%s/\n", cfg.DefaultPort)
-	fmt.Printf("邀请码注册: http://127.0.0.1:%s/invite\n", cfg.DefaultPort)
+	if publicInviteRegister() {
+		fmt.Printf("邀请码注册: http://127.0.0.1:%s/invite\n", cfg.DefaultPort)
+	} else {
+		fmt.Printf("公开注册已关闭，用户由管理员在管理页创建\n")
+	}
 	fmt.Printf("邀请码管理: http://127.0.0.1:%s/#/invites（旧 /admin 自动跳转）\n", cfg.DefaultPort)
 	fmt.Printf("定时归档: http://127.0.0.1:%s/#/archive（旧 /archive 自动跳转）\n", cfg.DefaultPort)
 	srv := &http.Server{

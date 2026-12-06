@@ -25,7 +25,7 @@
 在原项目上补了三块，实现「一份媒体库，多人各用各的 123 网盘」：
 
 - **Emby 反代**（默认 8097）：改写 `PlaybackInfo`，`Path` / `DirectStreamUrl` 指向带用户签名的播放地址，STRM 直接 302 到 123 CDN。
-- **邀请码**：主页 SPA 的「邀请码」页发码，`/invite` 自助开户；旧 `/admin` 地址鉴权后跳转到 `/#/invites`。只存 SHA-256，明文只在生成时返回一次。
+- **邀请码**：主页 SPA 的「邀请码」页由管理员直接创建用户（开 Emby 账号并绑定其 123 网盘账号），公开注册默认关闭（`INVITE_PUBLIC_REGISTER=true` 才开放 `/invite` 自助开户）；旧 `/admin` 地址鉴权后跳转到 `/#/invites`。只存 SHA-256，明文只在生成时返回一次。
 - **按用户播放**：播放请求 → Emby token 换用户 ID → 邀请码绑定 → 用**该用户自己的 123 账号**秒传取直链；到期/撤销立即停播。
 
 客户端只填反代地址（如 `http://NAS:8097`），不要直连 Emby 8096，否则会绕过按用户播放。
@@ -114,7 +114,7 @@ docker compose up -d
 | `PLAY_LINK_TTL_HOURS` | STRM 播放链接签名有效期（小时），默认 365 天；直连 `/play` 无签名一律拒绝；旧无签名 STRM 经 Emby 反代播放不用重新生成 |
 | `UPSTREAM_HOST_ALLOWLIST` | 123 直链 CDN 域名后缀追加白名单（逗号分隔）；默认只允许 `123pan.com`/`123pan.cn` 的 https 链接 |
 
-安全说明：邀请码到期/撤销后立即停播且不会回退项目账号；`PROXY_FALLBACK_GLOBAL` 默认关闭。主程序以非 root（uid 10001）运行；容器启动时 entrypoint 会先把已有 root 属主的 `/data`、`/strm` 自动修正为该用户属主再降权，升级无需手动 `chown`。
+安全说明：邀请码到期/撤销后立即停播且不会回退项目账号；`PROXY_FALLBACK_GLOBAL` 默认关闭。容器以非 root（uid 10001）运行，已有 root 属主数据卷升级前需 `chown -R 10001:10001` 数据目录。
 
 ## Web UI 使用
 
@@ -124,7 +124,7 @@ docker compose up -d
 http://你的NAS_IP:8000
 ```
 
-登录后通过左侧菜单（手机端为底部栏）进入「概览」「媒体库」「归档」「邀请码」「反代设置」五个页面（地址分别为 `/#/overview`、`/#/library`、`/#/archive`、`/#/invites`、`/#/proxy`，可收藏直达）。旧入口 `/archive` 和 `/admin` 会分别重定向到 `/#/archive` 与 `/#/invites`；`/invite` 仍是公开的注册入口。
+登录后通过左侧菜单（手机端为底部栏）进入「概览」「媒体库」「归档」「邀请码」「反代设置」五个页面（地址分别为 `/#/overview`、`/#/library`、`/#/archive`、`/#/invites`、`/#/proxy`，可收藏直达）。旧入口 `/archive` 和 `/admin` 会分别重定向到 `/#/archive` 与 `/#/invites`；公开注册默认关闭，管理端口无需开放公网；用户由管理员在「邀请码」页创建。
 
 首次配置建议：
 

@@ -1759,6 +1759,20 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
     <section class="spa-view" id="spa-invites" data-spa-view="invites" aria-label="邀请码管理" hidden>
       <div class="spa-stats spa-wide" id="spaInviteStats" aria-live="polite"></div>
       <div class="glass-card spa-wide">
+        <div class="card-header"><div class="card-icon blue" aria-hidden="true">＋</div><h2 class="card-title">创建用户</h2></div>
+        <p class="spa-message">管理员直接创建：自动开 Emby 账号并绑定该用户的 123 网盘账号。公开注册已关闭，用户不用访问注册页。</p>
+        <div class="spa-form-grid">
+          <div class="form-group"><label class="form-label" for="spaUserName">用户名</label><input class="vp-input" id="spaUserName" maxlength="32" aria-label="用户名" placeholder="Emby 登录名"></div>
+          <div class="form-group"><label class="form-label" for="spaUserPassword">密码</label><input class="vp-input" id="spaUserPassword" type="password" aria-label="密码" placeholder="留空自动生成" autocomplete="new-password"></div>
+          <div class="form-group"><label class="form-label" for="spaUserPanName">123 网盘账号</label><input class="vp-input" id="spaUserPanName" aria-label="123 网盘账号" autocomplete="off"></div>
+          <div class="form-group"><label class="form-label" for="spaUserPanPassword">123 网盘密码</label><input class="vp-input" id="spaUserPanPassword" type="password" aria-label="123 网盘密码" autocomplete="new-password"></div>
+          <div class="form-group"><label class="form-label" for="spaUserDays">有效期</label><select class="vp-select" id="spaUserDays" aria-label="有效期"><option value="0">永久</option><option value="7">7 天</option><option value="30" selected>30 天</option><option value="90">90 天</option><option value="365">365 天</option></select></div>
+          <div class="form-group"><label class="form-label" for="spaUserNote">备注</label><input class="vp-input" id="spaUserNote" maxlength="64" aria-label="备注" placeholder="可选"></div>
+        </div>
+        <div class="spa-form-actions"><button class="vp-btn primary" type="button" onclick="spaCreateUser()">创建用户</button></div>
+        <div id="spaUserResult" class="spa-codes" role="status" aria-live="polite"></div>
+      </div>
+      <div class="glass-card spa-wide">
         <div class="card-header"><div class="card-icon blue" aria-hidden="true">＋</div><h2 class="card-title">生成邀请码</h2></div>
         <div class="spa-form-grid">
           <div class="form-group"><label class="form-label" for="spaInviteCount">数量</label><input class="vp-input" id="spaInviteCount" type="number" min="1" max="100" value="1" aria-label="邀请码数量"></div>
@@ -4651,7 +4665,7 @@ async function spaLoadInvites() {
     }).join('');
     spaInviteItems = responses[1].items || [];
     spaRenderInvites();
-    spaSetMessage('spaInviteMessage', '注册地址：' + location.origin + '/invite');
+    spaSetMessage('spaInviteMessage', '公开注册已关闭，用户由管理员在上方创建。');
   } catch (error) {
     spaSetMessage('spaInviteMessage', '加载邀请码失败：' + error.message, true);
   }
@@ -4670,11 +4684,34 @@ function spaRenderInvites() {
     var actions = '';
     if (item.status === 'unused' || item.status === 'claimed') actions += '<button class="vp-btn danger sm" data-invite-action="revoke" data-invite-id="' + esc(item.id) + '">撤销</button>';
     if (item.status === 'claimed') actions += '<button class="vp-btn secondary sm" data-invite-action="renew" data-invite-id="' + esc(item.id) + '">续 30 天</button>';
+    actions += '<button class="vp-btn danger sm" data-invite-action="delete" data-invite-id="' + esc(item.id) + '">删除</button>';
     var expires = item.expires_at ? new Date(item.expires_at * 1000).toLocaleDateString() : '永久';
     return '<tr><td>…' + esc(item.hint || '') + '</td><td>' + esc(spaInviteStatusText[item.status] || item.status) + '</td>' +
       '<td>' + esc(item.note || '-') + '</td><td>' + esc(item.emby_username || '-') + '</td><td>' + esc(item.pan_username || '-') + '</td>' +
       '<td>' + esc(expires) + '</td><td>' + (item.play_count || 0) + ' 次</td><td>' + actions + '</td></tr>';
   }).join('') || '<tr><td colspan="8">' + (spaInviteItems.length ? '没有匹配的邀请码' : '还没有邀请码') + '</td></tr>';
+}
+
+async function spaCreateUser() {
+  try {
+    var result = await spaRequest('/api/admin/users', 'POST', {
+      username: document.getElementById('spaUserName').value.trim(),
+      password: document.getElementById('spaUserPassword').value,
+      pan_username: document.getElementById('spaUserPanName').value.trim(),
+      pan_password: document.getElementById('spaUserPanPassword').value,
+      days: Number(document.getElementById('spaUserDays').value) || 0,
+      note: document.getElementById('spaUserNote').value.trim()
+    });
+    if (!result.ok) throw new Error(result.error || '创建失败');
+    var box = document.getElementById('spaUserResult');
+    box.textContent = '已创建用户 ' + result.username + (result.password ? '，自动生成密码：' + result.password + '（只显示一次，请复制给用户）' : '');
+    box.style.display = 'block';
+    document.getElementById('spaUserPassword').value = '';
+    document.getElementById('spaUserPanPassword').value = '';
+    await spaLoadInvites();
+  } catch (error) {
+    spaSetMessage('spaInviteMessage', '创建用户失败：' + error.message, true);
+  }
 }
 
 async function spaCreateInvites() {
@@ -4691,19 +4728,20 @@ async function spaCreateInvites() {
     box.textContent = codes;
     box.style.display = codes ? 'block' : 'none';
     await spaLoadInvites();
-    spaSetMessage('spaInviteMessage', '已生成 ' + result.items.length + ' 个邀请码；点击邀请码区域可复制。注册地址：' + location.origin + '/invite');
+    spaSetMessage('spaInviteMessage', '已生成 ' + result.items.length + ' 个邀请码（公开注册默认关闭，需 INVITE_PUBLIC_REGISTER=true 才可兑换）。');
   } catch (error) {
     spaSetMessage('spaInviteMessage', '生成失败：' + error.message, true);
   }
 }
 
 async function spaInviteAction(id, action) {
-  if (action === 'revoke' && !confirm('确定撤销该邀请码？撤销后对应用户将立即停止播放。')) return;
+  if (action === 'revoke' && !confirm('确定撤销？撤销后对应用户将立即停止播放。')) return;
+  if (action === 'delete' && !confirm('确定删除该用户/记录？Emby 账号也会一并删除。')) return;
   try {
     var result = await spaRequest('/api/admin/invites/' + encodeURIComponent(id) + '/' + action, 'POST', {days:30});
     if (!result.ok) throw new Error(result.error || '操作失败');
     await spaLoadInvites();
-    spaSetMessage('spaInviteMessage', action === 'revoke' ? '邀请码已撤销' : '邀请码有效期已延长 30 天');
+    spaSetMessage('spaInviteMessage', action === 'revoke' ? '已撤销' : (action === 'delete' ? '已删除' : '有效期已延长 30 天'));
   } catch (error) {
     spaSetMessage('spaInviteMessage', '操作失败：' + error.message, true);
   }
