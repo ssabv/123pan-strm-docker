@@ -65,7 +65,7 @@ func (e *EmbyClient) do(method, path string, query url.Values, body any, authTok
 	req.Header.Set("Accept", "application/json")
 	resp, err := e.hc.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, errors.New(redactLogErr(err))
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))

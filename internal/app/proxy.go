@@ -261,7 +261,7 @@ func newEmbyProxy(app *App, opt ProxyOptions) (*EmbyProxy, error) {
 	p := &EmbyProxy{app: app, opt: opt, client: newEmbyClient(opt.EmbyAddr, opt.EmbyAPIKey), up: target, cache: newDirectLinkCache(), prefetchSem: make(chan struct{}, 4), inflight: map[string]bool{}}
 	p.rp = httputil.NewSingleHostReverseProxy(target)
 	p.rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
-		log.Printf("[反代] 上游请求失败 %s %s: %v", r.Method, r.URL.Path, err)
+		log.Printf("[反代] 上游请求失败 %s %s: %s", r.Method, r.URL.Path, redactLogErr(err))
 		w.WriteHeader(http.StatusBadGateway)
 		w.Write([]byte("上游 Emby 不可达"))
 	}
@@ -664,7 +664,7 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 
 	upReq, err := http.NewRequestWithContext(r.Context(), r.Method, p.opt.EmbyAddr+r.URL.RequestURI(), bytes.NewReader(body))
 	if err != nil {
-		log.Printf("[反代] PlaybackInfo 构造上游请求失败: %v", err)
+		log.Printf("[反代] PlaybackInfo 构造上游请求失败: %s", redactLogErr(err))
 		http.Error(w, "上游 Emby 不可达", http.StatusBadGateway)
 		return
 	}
@@ -673,7 +673,7 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(upReq)
 	if err != nil {
-		log.Printf("[反代] PlaybackInfo 上游失败: %v", err)
+		log.Printf("[反代] PlaybackInfo 上游失败: %s", redactLogErr(err))
 		http.Error(w, "上游 Emby 不可达", http.StatusBadGateway)
 		return
 	}
@@ -884,6 +884,23 @@ func playRole(inv *Invite, inactive bool) string {
 		return "邀请用户"
 	}
 	return "管理员"
+}
+
+var logURLRe = regexp.MustCompile(`https?://[^\s"']+`)
+
+// redactLogErr 脱敏错误里的 URL：只留 scheme://host/path，去掉查询串
+// （api_key、签名 s 等都在查询里，http 失败的 url.Error 会带完整 URL 进日志）。
+func redactLogErr(err error) string {
+	if err == nil {
+		return ""
+	}
+	return logURLRe.ReplaceAllStringFunc(err.Error(), func(m string) string {
+		u, e := url.Parse(m)
+		if e != nil || u.Host == "" {
+			return "***"
+		}
+		return u.Scheme + "://" + u.Host + u.Path
+	})
 }
 
 // urlHostOnly 只取 host:port，不带路径/查询（直链路径和参数不进日志）。

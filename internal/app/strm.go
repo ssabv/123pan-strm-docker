@@ -30,7 +30,7 @@ func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, f
 		return false
 	}
 	if err := validateUpstreamURL(url); err != nil {
-		log.Printf("[字幕] 直链校验失败，跳过: %s: %v", name, err)
+		log.Printf("[字幕] 直链校验失败，跳过: %s: %s", name, redactLogErr(err))
 		return false
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
@@ -38,7 +38,7 @@ func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, f
 	req.Header.Set("Referer", "https://yun.123pan.com/")
 	resp, err := client.Do(req)
 	if err != nil {
-		log.Printf("[字幕] 下载失败: %s: %v", name, err)
+		log.Printf("[字幕] 下载失败: %s: %s", name, redactLogErr(err))
 		return false
 	}
 	defer resp.Body.Close()
