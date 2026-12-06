@@ -11,7 +11,6 @@ import (
 
 // 管理员直接创建用户：开 Emby 账号、绑定网盘、列表可见、可删除；公开注册默认关闭
 func TestAdminCreateUserAndPublicRegisterClosed(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	t.Setenv("INVITE_PUBLIC_REGISTER", "")
 
 	var createdName, deletedID string
@@ -54,17 +53,9 @@ func TestAdminCreateUserAndPublicRegisterClosed(t *testing.T) {
 		t.Fatalf("claim 默认应 403，实际 %d", rec.Code)
 	}
 
-	// 未授权不能创建
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/admin/users", bytes.NewBufferString(`{}`)))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("未授权创建应 401，实际 %d", rec.Code)
-	}
-
 	// 管理员创建（密码留空自动生成）
 	req := httptest.NewRequest(http.MethodPost, "/api/admin/users",
 		bytes.NewBufferString(`{"username":"alice","pan_username":"13800000000","pan_password":"panpw","days":30,"note":"朋友"}`))
-	req.SetBasicAuth("admin", "s3cret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var resp struct {
@@ -81,7 +72,6 @@ func TestAdminCreateUserAndPublicRegisterClosed(t *testing.T) {
 
 	// 列表可见且已开户、网盘账号脱敏
 	req = httptest.NewRequest(http.MethodGet, "/api/admin/invites", nil)
-	req.SetBasicAuth("admin", "s3cret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), `"emby_username":"alice"`) ||
@@ -92,7 +82,6 @@ func TestAdminCreateUserAndPublicRegisterClosed(t *testing.T) {
 
 	// 删除：记录与 Emby 账号一并删
 	req = httptest.NewRequest(http.MethodPost, "/api/admin/invites/"+resp.ID+"/delete", bytes.NewBufferString(`{}`))
-	req.SetBasicAuth("admin", "s3cret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if !strings.Contains(rec.Body.String(), `"ok":true`) || deletedID != "u1" {

@@ -74,26 +74,25 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 func (a *App) handler() http.Handler {
 	mux := http.NewServeMux()
 
-	// 首页与全部主管理接口统一管理员鉴权（C1，复用 adminAuth/Basic）。
-	// 页面也挂鉴权：浏览器先弹 Basic 登录，之后同源 fetch 自动带凭据。
-	mux.HandleFunc("/", a.adminAuth(a.handleIndex))
+	// 管理页不开放公网，按用户决定不做鉴权，接口直接可用。
+	mux.HandleFunc("/", a.handleIndex)
 
 	// 配置
-	mux.HandleFunc("/api/config", a.adminAuth(a.handleConfig))
-	mux.HandleFunc("/api/libraries", a.adminAuth(a.handleLibraries))
-	mux.HandleFunc("/api/libraries/", a.adminAuth(a.handleLibraryItem))
-	mux.HandleFunc("/api/generate", a.adminAuth(a.handleGenerate))
-	mux.HandleFunc("/api/sync/all", a.adminAuth(a.handleSyncAll))
-	mux.HandleFunc("/api/dedup/scan", a.adminAuth(a.handleDedupScan))
-	mux.HandleFunc("/api/dedup/apply", a.adminAuth(a.handleDedupApply))
-	mux.HandleFunc("/api/orphan/scan", a.adminAuth(a.handleOrphanScan))
-	mux.HandleFunc("/api/orphan/apply", a.adminAuth(a.handleOrphanApply))
-	mux.HandleFunc("/api/pan/list", a.adminAuth(a.handlePanList))
-	mux.HandleFunc("/api/pan/export", a.adminAuth(a.handlePanExport))
-	mux.HandleFunc("/api/task/", a.adminAuth(a.handleTaskStatus))
-	mux.HandleFunc("/api/mode", a.adminAuth(a.handleMode))
-	mux.HandleFunc("/api/backup", a.adminAuth(a.handleBackup))
-	mux.HandleFunc("/api/restore/upload", a.adminAuth(a.handleRestoreUpload))
+	mux.HandleFunc("/api/config", a.handleConfig)
+	mux.HandleFunc("/api/libraries", a.handleLibraries)
+	mux.HandleFunc("/api/libraries/", a.handleLibraryItem)
+	mux.HandleFunc("/api/generate", a.handleGenerate)
+	mux.HandleFunc("/api/sync/all", a.handleSyncAll)
+	mux.HandleFunc("/api/dedup/scan", a.handleDedupScan)
+	mux.HandleFunc("/api/dedup/apply", a.handleDedupApply)
+	mux.HandleFunc("/api/orphan/scan", a.handleOrphanScan)
+	mux.HandleFunc("/api/orphan/apply", a.handleOrphanApply)
+	mux.HandleFunc("/api/pan/list", a.handlePanList)
+	mux.HandleFunc("/api/pan/export", a.handlePanExport)
+	mux.HandleFunc("/api/task/", a.handleTaskStatus)
+	mux.HandleFunc("/api/mode", a.handleMode)
+	mux.HandleFunc("/api/backup", a.handleBackup)
+	mux.HandleFunc("/api/restore/upload", a.handleRestoreUpload)
 
 	// 播放
 	mux.HandleFunc("/play/", a.handlePlay)
@@ -102,19 +101,16 @@ func (a *App) handler() http.Handler {
 	mux.HandleFunc("/invite", a.handleInvitePage)
 	mux.HandleFunc("/api/invite/verify", a.handleInviteVerify)
 	mux.HandleFunc("/api/invite/claim", a.handleInviteClaim)
-	// 首次设置管理员：仅未设置时可用，设置后接口关闭（防抢注）
-	mux.HandleFunc("/api/admin/setup", a.handleAdminSetup)
-	mux.HandleFunc("/api/admin/password", a.adminAuth(a.handleAdminChangePassword))
-	mux.HandleFunc("/admin", a.adminAuth(a.handleAdminPage))
-	mux.HandleFunc("/api/admin/stats", a.adminAuth(a.handleAdminStats))
-	mux.HandleFunc("/api/admin/invites", a.adminAuth(a.handleAdminInvites))
-	mux.HandleFunc("/api/admin/users", a.adminAuth(a.handleAdminCreateUser))
-	mux.HandleFunc("/api/admin/invites/", a.adminAuth(a.handleAdminInviteItem))
+	mux.HandleFunc("/admin", a.handleAdminPage)
+	mux.HandleFunc("/api/admin/stats", a.handleAdminStats)
+	mux.HandleFunc("/api/admin/invites", a.handleAdminInvites)
+	mux.HandleFunc("/api/admin/users", a.handleAdminCreateUser)
+	mux.HandleFunc("/api/admin/invites/", a.handleAdminInviteItem)
 
-	// 定时归档（同样统一鉴权，C1）
-	mux.HandleFunc("/api/archive/jobs", a.adminAuth(a.handleArchiveJobs))
-	mux.HandleFunc("/api/archive/jobs/", a.adminAuth(a.handleArchiveJobItem))
-	mux.HandleFunc("/archive", a.adminAuth(a.handleArchivePage))
+	// 定时归档
+	mux.HandleFunc("/api/archive/jobs", a.handleArchiveJobs)
+	mux.HandleFunc("/api/archive/jobs/", a.handleArchiveJobItem)
+	mux.HandleFunc("/archive", a.handleArchivePage)
 
 	return a.securityHeaders(gzipHandler(mux))
 }

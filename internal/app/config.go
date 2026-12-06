@@ -209,10 +209,12 @@ func (c *Config) Config() map[string]any {
 	if _, ok := out["mode"]; !ok {
 		out["mode"] = "cache"
 	}
-	if _, ok := out["pan_username"]; !ok {
+	// 老 config.json 可能带空字符串账号/密码：空值也回退 settings，
+	// 否则保存配置时会把 settings.yaml 里的网盘密码冲空。
+	if asString(out["pan_username"]) == "" {
 		out["pan_username"] = c.Settings()["123PAN_USERNAME"]
 	}
-	if _, ok := out["pan_password"]; !ok {
+	if asString(out["pan_password"]) == "" {
 		out["pan_password"] = c.Settings()["123PAN_PASSWORD"]
 	}
 	if _, ok := out["cache_folder_id"]; !ok {
@@ -260,6 +262,13 @@ func (c *Config) UpdateSettingsAccount(username, password string) error {
 	data := c.Settings()
 	ou, _ := data["123PAN_USERNAME"].(string)
 	op, _ := data["123PAN_PASSWORD"].(string)
+	// 空账号/空密码表示不修改，绝不冲掉已保存的网盘凭据
+	if username == "" {
+		username = ou
+	}
+	if password == "" {
+		password = op
+	}
 	data["123PAN_USERNAME"] = username
 	data["123PAN_PASSWORD"] = password
 	if err := WriteYAMLFile(c.SettingsPath, data); err != nil {

@@ -27,7 +27,6 @@ type App struct {
 	limitersOnce  sync.Once
 	claimLimiter  *attemptLimiter
 	verifyLimiter *attemptLimiter
-	adminLimiter  *attemptLimiter
 
 	// 邀请码 / 多用户相关（首次访问时懒加载）
 	invites  *InviteStore

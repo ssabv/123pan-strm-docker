@@ -27,35 +27,25 @@ func newTestAppForHTTP(t *testing.T) *App {
 	return NewApp(cfg)
 }
 
-func TestAdminRequiresPassword(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
+func TestAdminNoAuthRequired(t *testing.T) {
 	app := newTestAppForHTTP(t)
 	h := app.handler()
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/admin/invites", nil))
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("未带密码应 401，实际 %d", rec.Code)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/api/admin/invites", nil)
-	req.SetBasicAuth("admin", "s3cret")
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("正确密码应 200，实际 %d: %s", rec.Code, rec.Body.String())
+	for _, path := range []string{"/api/admin/invites", "/api/config", "/api/libraries"} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("无鉴权访问 %s 应 200，实际 %d: %s", path, rec.Code, rec.Body.String())
+		}
 	}
 }
 
 func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
 	body := bytes.NewBufferString(`{"count":2,"days":30,"note":"群里"}`)
 	req := httptest.NewRequest(http.MethodPost, "/api/admin/invites", body)
-	req.SetBasicAuth("admin", "s3cret")
 	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -91,7 +81,6 @@ func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 
 	// 列表里只能看到尾号，不能出现明文
 	req = httptest.NewRequest(http.MethodGet, "/api/admin/invites", nil)
-	req.SetBasicAuth("admin", "s3cret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if strings.Contains(rec.Body.String(), code) {
@@ -121,7 +110,6 @@ func TestInvitePageAndBadCode(t *testing.T) {
 }
 
 func TestLegacyAdminAndArchivePagesRedirectToSPA(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
@@ -132,14 +120,6 @@ func TestLegacyAdminAndArchivePagesRedirectToSPA(t *testing.T) {
 		req := httptest.NewRequest(http.MethodGet, path.path, nil)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusUnauthorized {
-			t.Fatalf("未鉴权访问 %s 应返回 401，实际 %d", path.path, rec.Code)
-		}
-
-		req = httptest.NewRequest(http.MethodGet, path.path, nil)
-		req.SetBasicAuth("admin", "s3cret")
-		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
 		if rec.Code != http.StatusFound || rec.Header().Get("Location") != path.location {
 			t.Fatalf("%s 应重定向到 %s，实际 %d Location=%q", path.path, path.location, rec.Code, rec.Header().Get("Location"))
 		}
@@ -148,13 +128,11 @@ func TestLegacyAdminAndArchivePagesRedirectToSPA(t *testing.T) {
 
 // 管理 UI 单地址 SPA：/ 返回含五菜单与五 hash 路由的 index.html，功能标记齐全、无 iframe。
 func TestIndexServesSPA(t *testing.T) {
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	app.cfg.IndexHTMLPath = "../../index.html"
 	h := app.handler()
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	req.SetBasicAuth("admin", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -180,13 +158,11 @@ func TestIndexServesSPA(t *testing.T) {
 
 func TestClaimRejectsBadInput(t *testing.T) {
 	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
-	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
 	// 先生成一个码
 	req := httptest.NewRequest(http.MethodPost, "/api/admin/invites", bytes.NewBufferString(`{"count":1,"days":0}`))
-	req.SetBasicAuth("admin", "s3cret")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	var created struct {

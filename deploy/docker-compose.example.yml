@@ -34,12 +34,10 @@ services:
       # - EMBY_API_KEY=请填写Emby后台生成的API_KEY   # 示例：填好真实值后去掉行首 # 才生效
       - PROXY_PUBLIC_BASE=http://192.168.31.189:8097
       - STRM_PATH_MAP=/media/strm:/strm
-      - PROXY_FALLBACK_GLOBAL=false   # 默认关：未绑定用户不回退项目账号（H1）
+      - PROXY_FALLBACK_GLOBAL=true    # 默认开：管理员等未绑定用户走项目账号；到期/撤销永不回退
       - PROXY_LINK_TTL_HOURS=12
       - PROXY_BLOCK_UA=
-
-      # ===== 管理员密码（可选）：老部署填原密码继续用；不填首次打开管理页设置=====
-      # - ADMIN_PASSWORD=改成你的强密码   # 示例：填好真实值后去掉行首 # 才生效
+      # 管理页不做鉴权，不要把管理端口开放到公网
     volumes:
       - ./data:/data
       - ./strm:/strm
