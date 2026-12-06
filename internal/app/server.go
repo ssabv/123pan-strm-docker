@@ -363,12 +363,7 @@ func proxySettingsFromReq(req ConfigReq) (map[string]any, string) {
 	if req.ProxyFallbackGlobal != nil {
 		vals["PROXY_FALLBACK_GLOBAL"] = *req.ProxyFallbackGlobal
 	}
-	if req.ProxyLinkTTLHours != nil {
-		if *req.ProxyLinkTTLHours < 1 || *req.ProxyLinkTTLHours > 24*365 {
-			return nil, "播放链接有效期须在 1-8760 小时之间"
-		}
-		vals["PROXY_LINK_TTL_HOURS"] = *req.ProxyLinkTTLHours
-	}
+	// ProxyLinkTTLHours 已废弃：STRM 无签名永不过期，旧客户端传该字段仅兼容接收、不再写入生效
 	if req.ProxyPrefetchEnable != nil {
 		vals["PROXY_PREFETCH_ENABLE"] = *req.ProxyPrefetchEnable
 	}
@@ -773,11 +768,7 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 	rest := strings.TrimPrefix(r.URL.Path, "/play/")
 	parts := strings.Split(rest, "/")
 	if len(parts) == 2 {
-		// legacy: /play/{lib_id}/{idx}，同样要求签名，无签名拒绝（C2）
-		if !a.verifyLegacyPlaySignature(r, parts[0], parts[1]) {
-			http.Error(w, "播放链接签名无效或已过期", http.StatusForbidden)
-			return
-		}
+		// legacy: /play/{lib_id}/{idx}，无签名直连可播（带签名旧链接的 e/s 参数忽略）
 		libID := parts[0]
 		idx, err := strconv.Atoi(parts[1])
 		if err != nil {
@@ -798,7 +789,7 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 		name := filepath.Base(safeRelPath(asString(fm["path"])))
 		cfg := a.cfg.Config()
 		fastMode := asString(cfg["mode"]) == "fast"
-		url := a.getFileURLWithEtagCandidates(name, asString(fm["etag"]), firstInt64(fm, "size"), fastMode)
+		url := a.resolveProjectPlayURL(name, asString(fm["etag"]), firstInt64(fm, "size"), fastMode)
 		if url == "" {
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte("failed"))
@@ -849,14 +840,10 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, url, http.StatusFound)
 			return
 		}
-		// 无 uid 的项目账号播放必须带有效签名，无签名拒绝（C2）
-		if !a.verifyProjectPlaySignature(r, parts[0], etag, size, filename) {
-			http.Error(w, "播放链接签名无效或已过期", http.StatusForbidden)
-			return
-		}
+		// 无 uid 的项目账号播放：无签名直连可播，带签名旧 STRM 的 e/s 参数忽略、永不过期
 		cfg := a.cfg.Config()
 		fastMode := asString(cfg["mode"]) == "fast"
-		url := a.getFileURLWithEtagCandidates(filename, etag, size, fastMode)
+		url := a.resolveProjectPlayURL(filename, etag, size, fastMode)
 		if url == "" {
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte("failed"))

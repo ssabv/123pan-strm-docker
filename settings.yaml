@@ -69,8 +69,6 @@ STRM_PATH_MAP: "/media/strm:/strm"
 PROXY_BLOCK_UA: ""
 # 没有绑定邀请码的用户（例如管理员自己）是否回退到项目账号播放
 PROXY_FALLBACK_GLOBAL: false   # 默认关（H1）：到期/撤销绝不回退；从未绑定用户是否回退也由此控制
-# 播放直链签名有效期（小时）
-PROXY_LINK_TTL_HOURS: 12
 # 预提取下一集直链（按用户隔离缓存，用用户自己的网盘账号解析）
 PROXY_PREFETCH_ENABLE: true
 # 预提取直链缓存有效期（小时）

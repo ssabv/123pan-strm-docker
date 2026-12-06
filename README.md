@@ -111,7 +111,7 @@ docker compose up -d
 | `ADMIN_PASSWORD` | 可选。老部署填了继续用原密码登录（用户名 `admin`，或 `ADMIN_USERNAME`）；不填则首次打开管理页引导设置管理员账号密码，设置后哈希存 `data/admin_credentials.json`。管理页概览可改密码（env 设置的需改环境变量） |
 | `TRUSTED_PROXIES` | 可信反代 IP/CIDR（逗号分隔）；只有直连对端在名单内才信任 `X-Forwarded-For`，默认不信任 |
 | `CORS_ALLOWED_ORIGINS` | 允许跨域的完整 Origin（逗号分隔）；默认仅同源，跨站写请求会被拒绝 |
-| `PLAY_LINK_TTL_HOURS` | STRM 播放链接签名有效期（小时），默认 365 天；直连 `/play` 无签名一律拒绝；旧无签名 STRM 经 Emby 反代播放不用重新生成 |
+| STRM 播放链接 | 无签名、永不过期：新生成 STRM 为旧无签名格式，直连 `/play` 可播（不开反代也行）；已有带签名 STRM 继续兼容播放；旧 `PLAY_LINK_TTL_HOURS` / `PROXY_LINK_TTL_HOURS` 配置忽略、不再生效 |
 | `UPSTREAM_HOST_ALLOWLIST` | 123 直链 CDN 域名后缀追加白名单（逗号分隔）；默认只允许 `123pan.com`/`123pan.cn` 的 https 链接 |
 
 安全说明：邀请码到期/撤销后立即停播且不会回退项目账号；`PROXY_FALLBACK_GLOBAL` 默认关闭。容器以非 root（uid 10001）运行，已有 root 属主数据卷升级前需 `chown -R 10001:10001` 数据目录。

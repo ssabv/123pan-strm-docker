@@ -8,73 +8,18 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// playLinkTTL STRM 是长期文件，签名有效期默认 365 天，可用 PLAY_LINK_TTL_HOURS 调整。
-// 过期后重新生成/同步 STRM 即可刷新签名。
-func playLinkTTL() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("PLAY_LINK_TTL_HOURS")); v != "" {
-		if h, err := strconv.Atoi(v); err == nil && h > 0 {
-			return time.Duration(h) * time.Hour
-		}
-	}
-	return 365 * 24 * time.Hour
-}
-
-// makePlayURL 生成带 HMAC 签名的播放链接（C2）：/play 无签名一律拒绝，
-// STRM 里必须带签名才能保持播放可用。签名绑定 file_id+etag+size+filename+过期时间，
-// 复用邀请模块的 master key（initCommunity 懒初始化，保证与校验端同一把钥匙）。
+// makePlayURL 生成无签名播放链接：/play/{file_id}/{etag}/{size}/{filename}。
+// STRM 不带签名、永不过期，老用户不开反代也能直连播放，不用重新生成。
+// 已有带签名（?e=&s=）的 STRM 继续兼容：handlePlay 忽略签名参数照常播放。
 func (a *App) makePlayURL(base string, fileID int, etag string, size int64, filename string) string {
 	etagEnc := url.PathEscape(etag)
 	fnEnc := url.PathEscape(filename)
-	u := strings.TrimRight(base, "/") + fmt.Sprintf("/play/%d/%s/%d/%s", fileID, etagEnc, size, fnEnc)
-	if err := a.initCommunity(); err != nil || a.invites == nil {
-		log.Printf("[播放] 签名密钥初始化失败，生成的 STRM 链接将无法播放: %v", err)
-		return u
-	}
-	exp := time.Now().Add(playLinkTTL()).Unix()
-	expStr := strconv.FormatInt(exp, 10)
-	sig := a.invites.Sign("play", strconv.Itoa(fileID), etag, strconv.FormatInt(size, 10), filename, expStr)
-	return u + "?e=" + expStr + "&s=" + sig
-}
-
-// verifyProjectPlaySignature 校验无 uid 的项目账号播放链接签名（C2）
-func (a *App) verifyProjectPlaySignature(r *http.Request, fileID, etag string, size int64, filename string) bool {
-	expStr := r.URL.Query().Get("e")
-	sig := r.URL.Query().Get("s")
-	if expStr == "" || sig == "" {
-		return false
-	}
-	exp, err := strconv.ParseInt(expStr, 10, 64)
-	if err != nil || exp < time.Now().Unix() {
-		return false
-	}
-	if err := a.initCommunity(); err != nil || a.invites == nil {
-		return false
-	}
-	return a.invites.VerifySign(sig, "play", fileID, etag, strconv.FormatInt(size, 10), filename, expStr)
-}
-
-// verifyLegacyPlaySignature 直连管理端口的旧格式 /play/{lib_id}/{idx} 仍要求签名（C2）。
-// 旧无签名 STRM 经 Emby 反代播放不用重新生成：反代识别用户后查库解析，见 proxy.go。
-func (a *App) verifyLegacyPlaySignature(r *http.Request, libID, idx string) bool {
-	expStr := r.URL.Query().Get("e")
-	sig := r.URL.Query().Get("s")
-	if expStr == "" || sig == "" {
-		return false
-	}
-	exp, err := strconv.ParseInt(expStr, 10, 64)
-	if err != nil || exp < time.Now().Unix() {
-		return false
-	}
-	if err := a.initCommunity(); err != nil || a.invites == nil {
-		return false
-	}
-	return a.invites.VerifySign(sig, "play-legacy", libID, idx, expStr)
+	return strings.TrimRight(base, "/") + fmt.Sprintf("/play/%d/%s/%d/%s", fileID, etagEnc, size, fnEnc)
 }
 
 func (a *App) downloadSubtitleFile(fileInfo map[string]any, targetPath string, fastMode bool) bool {

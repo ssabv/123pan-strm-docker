@@ -31,7 +31,6 @@ import (
 //	STRM_PATH_MAP: "/media/strm:/strm"            # Emby 看到的路径前缀:本机路径前缀，可逗号分隔多组
 //	PROXY_BLOCK_UA: "Infuse,SenPlayer"            # 命中即拒绝
 //	PROXY_FALLBACK_GLOBAL: false                  # 从未绑定邀请码的用户（如管理员）是否走项目账号，默认关（H1）
-//	PROXY_LINK_TTL_HOURS: 12                      # 播放链接签名有效期
 //	PROXY_PREFETCH_ENABLE: true                   # 预提取下一集直链（按用户隔离缓存）
 //	PROXY_PREFETCH_TTL_HOURS: 2                   # 预提取直链缓存有效期（小时）
 type ProxyOptions struct {
@@ -67,9 +66,8 @@ func (c *Config) ProxyOptions() ProxyOptions {
 		opt.Port = p
 	}
 	opt.FallbackGlobal = boolSetting(s, "PROXY_FALLBACK_GLOBAL", false)
-	if h := intSetting(s, "PROXY_LINK_TTL_HOURS", 12); h > 0 {
-		opt.LinkTTL = time.Duration(h) * time.Hour
-	}
+	// LinkTTL 固定 12 小时：这是反代每次 PlaybackInfo 现生成的 uid 签名链接有效期，
+	// 与 STRM 文件无关（STRM 无签名永不过期）；旧 PROXY_LINK_TTL_HOURS 配置忽略。
 	opt.PrefetchEnable = boolSetting(s, "PROXY_PREFETCH_ENABLE", true)
 	if h := intSetting(s, "PROXY_PREFETCH_TTL_HOURS", 2); h > 0 {
 		opt.PrefetchTTL = time.Duration(h) * time.Hour
@@ -571,7 +569,7 @@ type mediaKind int
 
 const (
 	mediaUnknown   mediaKind = iota
-	mediaProject             // 本项目 STRM（新签名/旧无签名）
+	mediaProject             // 本项目 STRM（无签名/带签名旧链接均可）
 	mediaAdminOnly           // 本地文件或别的软件生成的 STRM
 )
 
@@ -856,7 +854,7 @@ func (p *EmbyProxy) mapPath(embyPath string) (string, bool) {
 // resolveFor 邀请用户用自己的账号；普通用户走项目账号。
 // 旧无签名 STRM 不用重新生成：反代已识别播放用户，这里只从 STRM 内容
 // 取 etag/size（旧格式 /play/{lib_id}/{idx} 查库文件），再用该用户自己
-// 账号解析；直连管理端口的无签名 /play 请求仍在 handlePlay 被拒绝。
+// 账号解析；直连管理端口的无签名 /play 也可播（项目账号）。
 func (p *EmbyProxy) resolveFor(uid string, inv *Invite, content string) (string, error) {
 	ref, err := parsePlayRef(content)
 	if err != nil {

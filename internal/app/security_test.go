@@ -81,35 +81,45 @@ func TestConfigDoesNotLeakPassword(t *testing.T) {
 	}
 }
 
-// C2: /play 无签名/伪造签名拒绝；生成链接带签名且可通过校验
-func TestPlayRequiresSignature(t *testing.T) {
+// STRM 无签名：新生成链接不带 e/s；旧无签名与带签名（含已过期）直连 /play 均可播
+func TestPlayUnsignedAndSignedCompat(t *testing.T) {
 	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
+	app.resolvePlayURL = func(name, etag string, size int64, fastMode bool) string {
+		return "https://cdn.example.com/" + name
+	}
+	// 旧格式 /play/{lib_id}/{idx} 需要库文件
+	lib := map[string]any{"id": "lib1", "files": []any{
+		map[string]any{"path": "电影/movie.mkv", "etag": "abc123", "size": float64(1000)},
+	}}
+	if err := app.cfg.writeLibraryFile(app.cfg.LibPath("lib1"), lib); err != nil {
+		t.Fatal(err)
+	}
 	h := app.handler()
 	for _, u := range []string{
-		"/play/1/abc123/1000/movie.mkv",
-		"/play/1/abc123/1000/movie.mkv?e=9999999999&s=forged",
-		"/play/lib1/0",
+		"/play/1/abc123/1000/movie.mkv",                         // 旧无签名直连
+		"/play/1/abc123/1000/movie.mkv?e=9999999999&s=whatever", // 带签名旧 STRM
+		"/play/1/abc123/1000/movie.mkv?e=1&s=expired",           // 签名已过期也照播
+		"/play/lib1/0",               // 旧格式无签名
+		"/play/lib1/0?e=1&s=expired", // 旧格式带过期签名
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
-		if rec.Code != http.StatusForbidden {
-			t.Fatalf("%s 无有效签名应 403，实际 %d", u, rec.Code)
+		if rec.Code != http.StatusFound {
+			t.Fatalf("%s 应 302 播放，实际 %d: %s", u, rec.Code, rec.Body.String())
+		}
+		if loc := rec.Header().Get("Location"); loc != "https://cdn.example.com/movie.mkv" {
+			t.Fatalf("%s 跳转地址异常: %s", u, loc)
 		}
 	}
-	// 生成的 STRM 链接带签名，校验通过（不真正取直链）
-	signed := app.makePlayURL("http://nas:8000", 7, "abc123", 1000, "movie.mkv")
-	parsed, err := url.Parse(signed)
-	if err != nil || parsed.Query().Get("s") == "" || parsed.Query().Get("e") == "" {
-		t.Fatalf("生成链接应带 e/s 签名: %s", signed)
+	// 新生成 STRM 无签名
+	generated := app.makePlayURL("http://nas:8000", 7, "abc123", 1000, "movie.mkv")
+	parsed, err := url.Parse(generated)
+	if err != nil {
+		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, parsed.RequestURI(), nil)
-	if !app.verifyProjectPlaySignature(req, "7", "abc123", 1000, "movie.mkv") {
-		t.Fatal("生成链接签名应校验通过")
-	}
-	// 篡改 etag 后签名失效
-	if app.verifyProjectPlaySignature(req, "7", "other-etag", 1000, "movie.mkv") {
-		t.Fatal("篡改 etag 后签名必须失效")
+	if parsed.RawQuery != "" || parsed.Path != "/play/7/abc123/1000/movie.mkv" {
+		t.Fatalf("新生成链接应为无签名旧格式: %s", generated)
 	}
 }
 
