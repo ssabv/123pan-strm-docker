@@ -221,6 +221,7 @@ type EmbyProxy struct {
 	resolver PlaybackResolver
 
 	cache        *directLinkCache
+	prefetchSem  chan struct{} // 浏览预提取全局并发上限
 	inflightMu   sync.Mutex
 	inflight     map[string]bool
 	prefetchDone chan struct{} // 仅测试同步用
@@ -231,7 +232,7 @@ func newEmbyProxy(app *App, opt ProxyOptions) (*EmbyProxy, error) {
 	if err != nil {
 		return nil, fmt.Errorf("EMBY_ADDR 解析失败: %w", err)
 	}
-	p := &EmbyProxy{app: app, opt: opt, client: newEmbyClient(opt.EmbyAddr, opt.EmbyAPIKey), up: target, cache: newDirectLinkCache(), inflight: map[string]bool{}}
+	p := &EmbyProxy{app: app, opt: opt, client: newEmbyClient(opt.EmbyAddr, opt.EmbyAPIKey), up: target, cache: newDirectLinkCache(), prefetchSem: make(chan struct{}, 4), inflight: map[string]bool{}}
 	p.rp = httputil.NewSingleHostReverseProxy(target)
 	p.rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
 		log.Printf("[反代] 上游请求失败 %s %s: %v", r.Method, r.URL.Path, err)
@@ -283,6 +284,8 @@ func (p *EmbyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		p.handleStream(w, r)
 	case gatedPlaybackKind(mp) != "":
 		p.handleGatedPlayback(w, r, mp)
+	case p.opt.PrefetchEnable && isBrowsePath(mp, r.Method):
+		p.handleBrowse(w, r)
 	default:
 		p.rp.ServeHTTP(w, r)
 	}
@@ -344,6 +347,12 @@ func userIDHint(r *http.Request, body []byte) string {
 	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
 		if v := authParam(auth, "UserId"); isGuidLike(v) {
 			return v
+		}
+	}
+	segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	for i, seg := range segs {
+		if strings.EqualFold(seg, "users") && i+1 < len(segs) && isGuidLike(segs[i+1]) {
+			return segs[i+1]
 		}
 	}
 	for _, q := range []string{"UserId", "userId", "userid"} {
