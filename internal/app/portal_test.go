@@ -48,6 +48,7 @@ func TestAdminRequiresPassword(t *testing.T) {
 }
 
 func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
+	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
 	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	h := app.handler()
@@ -102,6 +103,7 @@ func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 }
 
 func TestInvitePageAndBadCode(t *testing.T) {
+	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
@@ -177,6 +179,7 @@ func TestIndexServesSPA(t *testing.T) {
 }
 
 func TestClaimRejectsBadInput(t *testing.T) {
+	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
 	t.Setenv("ADMIN_PASSWORD", "s3cret")
 	app := newTestAppForHTTP(t)
 	h := app.handler()

@@ -485,6 +485,67 @@ func (s *InviteStore) ActiveByEmbyUser(embyUserID string) (*Invite, error) {
 	return nil, errInviteNotClaimed
 }
 
+// CreateClaimed 管理员直接创建已开户用户（无邀请码），绑定 Emby 与网盘账号
+func (s *InviteStore) CreateClaimed(days int, note, embyUserID, embyUsername, panUsername, panSecret string) (*Invite, error) {
+	if days < 0 || days > 365 {
+		return nil, errors.New("有效期需在 0~365 天之间，0 表示永久")
+	}
+	now := time.Now().Unix()
+	var expires int64
+	if days > 0 {
+		expires = now + int64(days)*86400
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, other := range s.invites {
+		if other.EmbyUserID == embyUserID && other.Status == inviteClaimed {
+			return nil, errors.New("该 Emby 用户已绑定账户")
+		}
+		if strings.EqualFold(other.EmbyUsername, embyUsername) && other.Status == inviteClaimed {
+			return nil, errors.New("该用户名已存在")
+		}
+	}
+	id, err := inviteID()
+	if err != nil {
+		return nil, err
+	}
+	inv := &Invite{
+		ID: id, CodeHint: "管理员创建", Note: note, CreatedAt: now, ExpiresAt: expires,
+		Status: inviteClaimed, ClaimedAt: now, EmbyUserID: embyUserID,
+		EmbyUsername: embyUsername, PanUsername: panUsername, PanSecret: panSecret,
+	}
+	s.invites[id] = inv
+	if err := s.saveLocked(); err != nil {
+		delete(s.invites, id)
+		return nil, err
+	}
+	cp := *inv
+	return &cp, nil
+}
+
+// Delete 删除一条记录，返回被删记录（供清理 Emby 账号）
+func (s *InviteStore) Delete(id string) (*Invite, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inv := s.invites[id]
+	if inv == nil {
+		return nil, errors.New("记录不存在")
+	}
+	cp := *inv
+	delete(s.invites, id)
+	if inv.CodeHash != "" {
+		delete(s.byHash, inv.CodeHash)
+	}
+	if err := s.saveLocked(); err != nil {
+		s.invites[id] = inv
+		if inv.CodeHash != "" {
+			s.byHash[inv.CodeHash] = inv
+		}
+		return nil, err
+	}
+	return &cp, nil
+}
+
 func (s *InviteStore) Revoke(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

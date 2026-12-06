@@ -158,16 +158,32 @@ func forwardedProto(r *http.Request) string {
 	return "http"
 }
 
+// publicInviteRegister 公开邀请注册默认关闭；设 INVITE_PUBLIC_REGISTER=true 才开放 /invite
+func publicInviteRegister() bool {
+	v := strings.ToLower(strings.TrimSpace(getenv("INVITE_PUBLIC_REGISTER")))
+	return v == "true" || v == "1" || v == "yes"
+}
+
+var testPanCredential = TestCredential
+
 var embyNameRe = regexp.MustCompile(`^[A-Za-z0-9_\-\x{4e00}-\x{9fa5}]{2,32}$`)
 
 // ---------- 邀请码兑换 ----------
 
 func (a *App) handleInvitePage(w http.ResponseWriter, r *http.Request) {
+	if !publicInviteRegister() {
+		http.NotFound(w, r)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Write([]byte(invitePageHTML))
 }
 
 func (a *App) handleInviteVerify(w http.ResponseWriter, r *http.Request) {
+	if !publicInviteRegister() {
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "公开注册已关闭，请联系管理员创建账号"})
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -197,6 +213,10 @@ func (a *App) handleInviteVerify(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) handleInviteClaim(w http.ResponseWriter, r *http.Request) {
+	if !publicInviteRegister() {
+		writeJSON(w, 403, map[string]any{"ok": false, "error": "公开注册已关闭，请联系管理员创建账号"})
+		return
+	}
 	if r.Method != http.MethodPost {
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -246,7 +266,7 @@ func (a *App) handleInviteClaim(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 2) 先验证网盘账号，避免开了 Emby 号却绑不上盘
-	if err := TestCredential(req.PanUsername, req.PanPassword); err != nil {
+	if err := testPanCredential(req.PanUsername, req.PanPassword); err != nil {
 		log.Printf("[邀请] 网盘校验失败 %s: %v", maskUser(req.PanUsername), err)
 		rollback("123 网盘账号或密码错误，或触发了风控，请稍后再试")
 		return
@@ -408,6 +428,99 @@ func (a *App) handleAdminInvites(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleAdminCreateUser 管理员直接创建用户：开 Emby 账号并绑定其 123 网盘账号
+func (a *App) handleAdminCreateUser(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.communityReady(w) {
+		return
+	}
+	var req struct {
+		Username    string `json:"username"`
+		Password    string `json:"password"`
+		PanUsername string `json:"pan_username"`
+		PanPassword string `json:"pan_password"`
+		Days        int    `json:"days"`
+		Note        string `json:"note"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
+		return
+	}
+	req.Username = strings.TrimSpace(req.Username)
+	req.PanUsername = strings.TrimSpace(req.PanUsername)
+	if !embyNameRe.MatchString(req.Username) {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "用户名只支持 2~32 位中英文、数字、下划线或短横线"})
+		return
+	}
+	generated := false
+	if req.Password == "" {
+		pw, err := randomToken(12)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "生成密码失败，请重试"})
+			return
+		}
+		req.Password = pw
+		generated = true
+	}
+	if len(req.Password) < 6 {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "密码至少 6 位，或留空自动生成"})
+		return
+	}
+	if req.PanUsername == "" || req.PanPassword == "" {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "请填写该用户的 123 网盘账号和密码"})
+		return
+	}
+	if req.Days < 0 || req.Days > 365 {
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "有效期需在 0~365 天之间，0 表示永久"})
+		return
+	}
+	if err := testPanCredential(req.PanUsername, req.PanPassword); err != nil {
+		log.Printf("[管理端] 创建用户网盘校验失败 %s: %v", maskUser(req.PanUsername), err)
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "123 网盘账号或密码错误，或触发了风控，请稍后再试"})
+		return
+	}
+	user, err := a.emby.Load().CreateUser(req.Username)
+	if err != nil {
+		log.Printf("[管理端] 创建 Emby 用户失败: %v", err)
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "创建 Emby 账号失败（用户名可能已存在），请检查 Emby 地址/API Key"})
+		return
+	}
+	cleanup := func() {
+		if err := a.emby.Load().DeleteUser(user.ID); err != nil {
+			log.Printf("[管理端] 回滚删除 Emby 用户 %s 失败: %v", user.ID, err)
+		}
+	}
+	if err := a.emby.Load().SetPassword(user.ID, req.Password); err != nil {
+		cleanup()
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "设置 Emby 密码失败"})
+		return
+	}
+	if err := a.emby.Load().SetBasicPolicy(user.ID, 2); err != nil {
+		log.Printf("[管理端] 设置策略失败（继续）: %v", err)
+	}
+	secret, err := a.invites.Encrypt(req.PanPassword)
+	if err != nil {
+		cleanup()
+		writeJSON(w, 200, map[string]any{"ok": false, "error": "凭据保存失败"})
+		return
+	}
+	inv, err := a.invites.CreateClaimed(req.Days, strings.TrimSpace(req.Note), user.ID, req.Username, req.PanUsername, secret)
+	if err != nil {
+		cleanup()
+		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+		return
+	}
+	log.Printf("[管理端] 管理员创建用户: emby=%s pan=%s", req.Username, maskUser(req.PanUsername))
+	resp := map[string]any{"ok": true, "id": inv.ID, "username": req.Username, "expires_at": inv.ExpiresAt, "permanent": inv.ExpiresAt == 0}
+	if generated {
+		resp["password"] = req.Password
+	}
+	writeJSON(w, 200, resp)
+}
+
 func (a *App) handleAdminInviteItem(w http.ResponseWriter, r *http.Request) {
 	if !a.communityReady(w) {
 		return
@@ -427,6 +540,19 @@ func (a *App) handleAdminInviteItem(w http.ResponseWriter, r *http.Request) {
 		}
 		// 撤销后清掉该用户的网盘会话，立即停止播放
 		a.cloud.DropSession(id)
+		writeJSON(w, 200, map[string]any{"ok": true})
+	case "delete":
+		inv, err := a.invites.Delete(id)
+		if err != nil {
+			writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
+			return
+		}
+		a.cloud.DropSession(id)
+		if inv.EmbyUserID != "" {
+			if err := a.emby.Load().DeleteUser(inv.EmbyUserID); err != nil {
+				log.Printf("[管理端] 删除 Emby 用户 %s 失败（记录已删）: %v", inv.EmbyUserID, err)
+			}
+		}
 		writeJSON(w, 200, map[string]any{"ok": true})
 	case "renew":
 		var req struct {
