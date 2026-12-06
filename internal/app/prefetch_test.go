@@ -71,8 +71,8 @@ func TestPrefetchNextEpisode(t *testing.T) {
 	dir := t.TempDir()
 	strmDir := filepath.Join(dir, "strm")
 	os.MkdirAll(strmDir, 0o755)
-	os.WriteFile(filepath.Join(strmDir, "e1.strm"), []byte("http://x/play/1/aaa/100/e1.mkv"), 0o644)
-	os.WriteFile(filepath.Join(strmDir, "e2.strm"), []byte("http://x/play/2/bbb/200/e2.mkv"), 0o644)
+	os.WriteFile(filepath.Join(strmDir, "e1.strm"), []byte("http://strm.local/play/1/aaa/100/e1.mkv"), 0o644)
+	os.WriteFile(filepath.Join(strmDir, "e2.strm"), []byte("http://strm.local/play/2/bbb/200/e2.mkv"), 0o644)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/Users/Me", func(w http.ResponseWriter, r *http.Request) {
@@ -142,7 +142,7 @@ func TestPrefetchNextEpisode(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("预提取未完成")
 	}
-	if r.count("u1", "http://x/play/2/bbb/200/e2.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/2/bbb/200/e2.mkv") != 1 {
 		t.Fatalf("下一集应被预提取一次: %+v", r.calls)
 	}
 	// 播放下一集命中缓存，不再解析
@@ -153,7 +153,7 @@ func TestPrefetchNextEpisode(t *testing.T) {
 	if rec2.Code != http.StatusFound {
 		t.Fatalf("下一集应 302，实际 %d", rec2.Code)
 	}
-	if r.count("u1", "http://x/play/2/bbb/200/e2.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/2/bbb/200/e2.mkv") != 1 {
 		t.Fatal("下一集应命中预提取缓存")
 	}
 	// 到期用户不预提取
@@ -166,7 +166,7 @@ func TestPrefetchNextEpisode(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("到期预提取未返回")
 	}
-	if r.count("u1", "http://x/play/2/bbb/200/e2.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/2/bbb/200/e2.mkv") != 1 {
 		t.Fatal("到期用户不应预提取")
 	}
 }
@@ -202,8 +202,8 @@ func browseTestSetup(t *testing.T) (*EmbyProxy, *countingResolver, string) {
 	dir := t.TempDir()
 	strmDir := filepath.Join(dir, "strm")
 	os.MkdirAll(strmDir, 0o755)
-	os.WriteFile(filepath.Join(strmDir, "e1.strm"), []byte("http://x/play/1/aaa/100/e1.mkv"), 0o644)
-	os.WriteFile(filepath.Join(strmDir, "ext.strm"), []byte("https://other.example/movie.mkv"), 0o644)
+	os.WriteFile(filepath.Join(strmDir, "e1.strm"), []byte("http://strm.local/play/1/aaa/100/e1.mkv"), 0o644)
+	os.WriteFile(filepath.Join(strmDir, "ext.strm"), []byte("http://192.168.1.10:12366/play/42/abcdef0123/1000/movie.mkv"), 0o644)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/Users/Me", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"Id": "u1"})
@@ -292,7 +292,7 @@ func TestDetailPrefetchInviteUser(t *testing.T) {
 		t.Fatalf("详情应 200，实际 %d", rec.Code)
 	}
 	waitPrefetch(t, p)
-	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/1/aaa/100/e1.mkv") != 1 {
 		t.Fatalf("本项目 STRM 详情应预提取一次: %+v", r.calls)
 	}
 	// 外部/本地/剧集详情不提取
@@ -317,7 +317,7 @@ func TestDetailPrefetchInviteUser(t *testing.T) {
 	if srec.Code != http.StatusFound {
 		t.Fatalf("应 302，实际 %d", srec.Code)
 	}
-	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/1/aaa/100/e1.mkv") != 1 {
 		t.Fatal("播放应命中详情预提取缓存")
 	}
 	// 到期后进入详情不提取
@@ -329,7 +329,7 @@ func TestDetailPrefetchInviteUser(t *testing.T) {
 	req2.Header.Set("X-Emby-Token", "usertoken")
 	p.ServeHTTP(httptest.NewRecorder(), req2)
 	waitPrefetch(t, p)
-	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/1/aaa/100/e1.mkv") != 1 {
 		t.Fatal("到期用户进入详情不应预提取")
 	}
 }
@@ -352,7 +352,7 @@ func TestDetailPrefetchAdmin(t *testing.T) {
 		t.Fatalf("详情应 200，实际 %d", rec.Code)
 	}
 	waitPrefetch(t, p)
-	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
+	if r.count("u1", "http://strm.local/play/1/aaa/100/e1.mkv") != 1 {
 		t.Fatalf("管理员进入详情应预提取（项目账号）: %+v", r.calls)
 	}
 }

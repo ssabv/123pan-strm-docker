@@ -131,8 +131,8 @@ func (p *EmbyProxy) prefetchNext(uid, itemID string) {
 			log.Printf("[预提取] 读取下一集 STRM 失败 item=%s: %v", nextID, err)
 			return
 		}
-		if p.classifyContent(content) != mediaProject {
-			return // 本地/外部媒体邀请用户不能播，不预提取
+		if p.classifyLocalStrmContent(content) != mediaProject {
+			return // 本地/外部媒体邀请用户不能播，不预提取（外部 /play 格式也不秒传）
 		}
 		if _, err := p.resolveCached(uid, inv, nextID, content); err != nil {
 			log.Printf("[预提取] 解析下一集直链失败 item=%s user=%s: %v", nextID, uid, err)

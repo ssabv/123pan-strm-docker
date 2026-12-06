@@ -65,7 +65,7 @@ func fakeEmby(t *testing.T) *httptest.Server {
 
 func newTestProxy(t *testing.T, embyURL string) *EmbyProxy {
 	t.Helper()
-	app := NewApp(&Config{DataDir: t.TempDir()})
+	app := NewApp(&Config{DataDir: t.TempDir(), DefaultPort: "8000", DefaultServerBase: "http://strm.local"})
 	store, err := newInviteStore(app.cfg.DataDir)
 	if err != nil {
 		t.Fatal(err)
@@ -638,5 +638,62 @@ func TestExternalStrmAdminVsInvitedSameDevice(t *testing.T) {
 		} else if rec.Code != http.StatusForbidden || strings.Contains(rec.Header().Get("Location"), extURL) {
 			t.Fatalf("邀请用户外部 STRM 应 403，实际 %d", rec.Code)
 		}
+	}
+}
+
+// 回归（c8bcf17 引入）：外部软件生成的 STRM 内容长得像本项目
+// /play/{id}/{etag}/{size}/{name}、但主机不是自有 server_base 时，
+// 不能误判本项目——邀请用户 PlaybackInfo/stream 一律 403 且绝不
+// 解析秒传（resolver 不得被调用），管理员照常 302 到内容 URL。
+// 旧格式 /play/{lib}/{idx} 指向外部主机同理。
+func TestExternalPlayFormatStrmNotRapidTransferred(t *testing.T) {
+	for _, extURL := range []string{
+		"http://192.168.1.10:12366/play/42/abcdef0123/1000/movie.mkv",
+		"http://192.168.1.10:12366/play/lib1/0",
+	} {
+		srv := fakeEmbyMedia(t, "/other-container/strm/movie.strm", extURL)
+		p := newTestProxy(t, srv.URL)
+		p.opt.PathMaps = nil // 外部 STRM 文件不在本机，靠 Emby 内容 URL 分类
+		stub := &stubResolver{url: "https://cdn.example.com/real.mkv"}
+		p.resolver = stub
+		if kind := p.classifyContent(extURL); kind != mediaExternalHTTP {
+			t.Fatalf("%s 应判外部 STRM，实际 %v", extURL, kind)
+		}
+		if _, err := p.resolveFor("u1", &Invite{}, extURL); err == nil {
+			t.Fatalf("%s 不应被 resolveFor 秒传解析", extURL)
+		}
+		// 管理员：stream 302 到内容 URL，不走秒传解析
+		rec := httptest.NewRecorder()
+		p.ServeHTTP(rec, streamReq(p))
+		if rec.Code != http.StatusFound || rec.Header().Get("Location") != extURL {
+			t.Fatalf("管理员外部 /play 格式 STRM 应 302 到内容 URL，实际 %d loc=%q", rec.Code, rec.Header().Get("Location"))
+		}
+		// 邀请用户：PlaybackInfo/stream 全 403、不泄露、resolver 未被调用
+		bindInviteU1(t, p)
+		for _, method := range []string{http.MethodPost, http.MethodGet} {
+			req := httptest.NewRequest(method, "/Items/item1/PlaybackInfo", nil)
+			req.Header.Set("X-Emby-Token", "usertoken")
+			rec = httptest.NewRecorder()
+			p.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), extURL) {
+				t.Fatalf("邀请用户 %s PlaybackInfo 应 403 且不泄露，实际 %d: %s", method, rec.Code, rec.Body.String())
+			}
+		}
+		rec = httptest.NewRecorder()
+		p.ServeHTTP(rec, streamReq(p))
+		if rec.Code != http.StatusForbidden || strings.Contains(rec.Header().Get("Location"), extURL) {
+			t.Fatalf("邀请用户外部 /play 格式 STRM stream 应 403，实际 %d", rec.Code)
+		}
+		if stub.gotContent != "" {
+			t.Fatalf("外部 STRM 不应触发秒传解析，resolver 收到 %q", stub.gotContent)
+		}
+		srv.Close()
+	}
+	// 本项目 STRM（自有 server_base 主机）仍判本项目
+	srv := fakeEmbyMedia(t, "/media/strm/movie.strm", "http://strm.local/play/42/abcdef0123/1000/movie.mkv")
+	defer srv.Close()
+	p := newTestProxy(t, srv.URL)
+	if kind := p.classifyContent("http://strm.local/play/42/abcdef0123/1000/movie.mkv"); kind != mediaProject {
+		t.Fatalf("自有主机 /play 应判本项目，实际 %v", kind)
 	}
 }
