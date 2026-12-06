@@ -78,6 +78,25 @@ func TestPrefetchNextEpisode(t *testing.T) {
 	mux.HandleFunc("/Users/Me", func(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{"Id": "u1"})
 	})
+	mux.HandleFunc("/emby/Users/u1/Items/", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/Users/u1/Items/" + r.URL.Path[len("/emby/Users/u1/Items/"):]
+		mux.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/Users/u1/Items/", func(w http.ResponseWriter, r *http.Request) {
+		// 详情：单个条目对象
+		switch id := r.URL.Path[len("/Users/u1/Items/"):]; id {
+		case "e1":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "e1", "Path": "/media/strm/e1.strm", "Type": "Episode"})
+		case "ext":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "ext", "Path": "/media/strm/ext.strm", "Type": "Movie"})
+		case "local":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "local", "Path": "/media/movie.mkv", "Type": "Movie"})
+		case "s1":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "s1", "Path": "/media/show", "Type": "Series"})
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	mux.HandleFunc("/Items", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("Ids")
 		json.NewEncoder(w).Encode(map[string]any{"Items": []any{map[string]any{
@@ -199,6 +218,25 @@ func browseTestSetup(t *testing.T) (*EmbyProxy, *countingResolver, string) {
 			map[string]any{"Id": "s1", "Path": "/media/show", "Type": "Series"},
 		}})
 	})
+	mux.HandleFunc("/emby/Users/u1/Items/", func(w http.ResponseWriter, r *http.Request) {
+		r.URL.Path = "/Users/u1/Items/" + r.URL.Path[len("/emby/Users/u1/Items/"):]
+		mux.ServeHTTP(w, r)
+	})
+	mux.HandleFunc("/Users/u1/Items/", func(w http.ResponseWriter, r *http.Request) {
+		// 详情：单个条目对象
+		switch id := r.URL.Path[len("/Users/u1/Items/"):]; id {
+		case "e1":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "e1", "Path": "/media/strm/e1.strm", "Type": "Episode"})
+		case "ext":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "ext", "Path": "/media/strm/ext.strm", "Type": "Movie"})
+		case "local":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "local", "Path": "/media/movie.mkv", "Type": "Movie"})
+		case "s1":
+			json.NewEncoder(w).Encode(map[string]any{"Id": "s1", "Path": "/media/show", "Type": "Series"})
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	mux.HandleFunc("/Items", func(w http.ResponseWriter, r *http.Request) {
 		id := r.URL.Query().Get("Ids")
 		json.NewEncoder(w).Encode(map[string]any{"Items": []any{
@@ -222,32 +260,55 @@ func waitPrefetch(t *testing.T, p *EmbyProxy) {
 	select {
 	case <-p.prefetchDone:
 	case <-time.After(5 * time.Second):
-		t.Fatal("浏览预提取未完成")
+		t.Fatal("详情预提取未完成")
 	}
 }
 
-func TestBrowsePrefetchInviteUser(t *testing.T) {
+func TestDetailPrefetchInviteUser(t *testing.T) {
 	p, r, _ := browseTestSetup(t)
 	codes, _ := p.app.invites.CreateInvites(1, 0, "")
 	inv, token, _ := p.app.invites.Reserve(codes[0]["code"].(string))
 	if err := p.app.invites.Finalize(inv.ID, token, "u1", "bob", "pan", "sec", 0); err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodGet, "/Users/u1/Items?ParentId=s1", nil)
+	// 列表浏览不提取
+	lreq := httptest.NewRequest(http.MethodGet, "/Users/u1/Items?ParentId=s1", nil)
+	lreq.Header.Set("X-Emby-Token", "usertoken")
+	lrec := httptest.NewRecorder()
+	p.ServeHTTP(lrec, lreq)
+	if lrec.Code != 200 {
+		t.Fatalf("列表应 200，实际 %d", lrec.Code)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if len(r.calls) != 0 {
+		t.Fatalf("列表浏览不应预提取: %+v", r.calls)
+	}
+	// 进入详情才提取
+	req := httptest.NewRequest(http.MethodGet, "/Users/u1/Items/e1", nil)
 	req.Header.Set("X-Emby-Token", "usertoken")
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, req)
 	if rec.Code != 200 {
-		t.Fatalf("浏览应 200，实际 %d", rec.Code)
+		t.Fatalf("详情应 200，实际 %d", rec.Code)
 	}
 	waitPrefetch(t, p)
 	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
-		t.Fatalf("本项目 STRM 应预提取一次（去重）: %+v", r.calls)
+		t.Fatalf("本项目 STRM 详情应预提取一次: %+v", r.calls)
 	}
+	// 外部/本地/剧集详情不提取
+	for _, id := range []string{"ext", "local"} {
+		dreq := httptest.NewRequest(http.MethodGet, "/Users/u1/Items/"+id, nil)
+		dreq.Header.Set("X-Emby-Token", "usertoken")
+		p.ServeHTTP(httptest.NewRecorder(), dreq)
+		waitPrefetch(t, p)
+	}
+	sreq0 := httptest.NewRequest(http.MethodGet, "/Users/u1/Items/s1", nil)
+	sreq0.Header.Set("X-Emby-Token", "usertoken")
+	p.ServeHTTP(httptest.NewRecorder(), sreq0)
 	if len(r.calls) != 1 {
 		t.Fatalf("外部/本地/剧集不应预提取: %+v", r.calls)
 	}
-	// 播放命中浏览预提取缓存
+	// 播放命中详情预提取缓存
 	exp := time.Now().Add(time.Hour).Unix()
 	sig := p.app.invites.Sign("u1", "e1", strconv.FormatInt(exp, 10))
 	sreq := httptest.NewRequest(http.MethodGet, "/videos/e1/stream?u=u1&e="+strconv.FormatInt(exp, 10)+"&s="+sig, nil)
@@ -257,53 +318,64 @@ func TestBrowsePrefetchInviteUser(t *testing.T) {
 		t.Fatalf("应 302，实际 %d", srec.Code)
 	}
 	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
-		t.Fatal("播放应命中浏览预提取缓存")
+		t.Fatal("播放应命中详情预提取缓存")
 	}
-	// 到期后浏览不提取
+	// 到期后进入详情不提取
 	p.app.invites.mu.Lock()
 	p.app.invites.invites[inv.ID].ExpiresAt = time.Now().Add(-time.Hour).Unix()
 	p.app.invites.mu.Unlock()
 	p.cache = newDirectLinkCache()
-	req2 := httptest.NewRequest(http.MethodGet, "/Users/u1/Items", nil)
+	req2 := httptest.NewRequest(http.MethodGet, "/Users/u1/Items/e1", nil)
 	req2.Header.Set("X-Emby-Token", "usertoken")
 	p.ServeHTTP(httptest.NewRecorder(), req2)
 	waitPrefetch(t, p)
 	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
-		t.Fatal("到期用户浏览不应预提取")
+		t.Fatal("到期用户进入详情不应预提取")
 	}
 }
 
-func TestBrowsePrefetchAdmin(t *testing.T) {
+func TestDetailPrefetchAdmin(t *testing.T) {
 	p, r, _ := browseTestSetup(t) // u1 未绑定邀请 = 管理员，回退默认开
-	req := httptest.NewRequest(http.MethodGet, "/emby/Users/u1/Items", nil)
+	// 列表不提取
+	lreq := httptest.NewRequest(http.MethodGet, "/emby/Users/u1/Items", nil)
+	lreq.Header.Set("X-Emby-Token", "admintoken")
+	p.ServeHTTP(httptest.NewRecorder(), lreq)
+	time.Sleep(100 * time.Millisecond)
+	if len(r.calls) != 0 {
+		t.Fatalf("管理员列表浏览不应预提取: %+v", r.calls)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/emby/Users/u1/Items/e1", nil)
 	req.Header.Set("X-Emby-Token", "admintoken")
 	rec := httptest.NewRecorder()
 	p.ServeHTTP(rec, req)
 	if rec.Code != 200 {
-		t.Fatalf("浏览应 200，实际 %d", rec.Code)
+		t.Fatalf("详情应 200，实际 %d", rec.Code)
 	}
 	waitPrefetch(t, p)
 	if r.count("u1", "http://x/play/1/aaa/100/e1.mkv") != 1 {
-		t.Fatalf("管理员浏览应预提取（项目账号）: %+v", r.calls)
+		t.Fatalf("管理员进入详情应预提取（项目账号）: %+v", r.calls)
 	}
 }
 
-func TestIsBrowsePath(t *testing.T) {
+func TestIsDetailPath(t *testing.T) {
 	for _, tc := range []struct {
 		path string
 		want bool
 	}{
-		{"/items", true}, {"/items/abc", true}, {"/users/u/items", true},
-		{"/users/u/items/abc", true}, {"/users/u/items/latest", true},
-		{"/shows/s/episodes", true}, {"/shows/s/seasons", false},
+		{"/items/abc", true}, {"/users/u/items/abc", true},
+		// 列表浏览不提取
+		{"/items", false}, {"/users/u/items", false},
+		{"/users/u/items/latest", false}, {"/users/u/items/resume", false},
+		{"/shows/s/episodes", false}, {"/shows/s/seasons", false},
 		{"/items/abc/playbackinfo", false}, {"/users/u/views", false},
 		{"/items/abc/images/primary", false}, {"/videos/abc/stream", false},
+		{"/users/u/items/abc/images/primary", false},
 	} {
-		if got := isBrowsePath(tc.path, http.MethodGet); got != tc.want {
+		if got := isDetailPath(tc.path, http.MethodGet); got != tc.want {
 			t.Fatalf("%s: got %v want %v", tc.path, got, tc.want)
 		}
 	}
-	if isBrowsePath("/items", http.MethodPost) {
-		t.Fatal("POST 不应触发浏览预提取")
+	if isDetailPath("/items/abc", http.MethodPost) {
+		t.Fatal("POST 不应触发详情预提取")
 	}
 }
