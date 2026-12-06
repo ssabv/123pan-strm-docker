@@ -213,34 +213,6 @@ body {
   transform: rotate(180deg);
 }
 
-.archive-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 40px;
-  padding: 0 14px;
-  border-radius: 12px;
-  border: 1px solid var(--input-border);
-  background: var(--input-bg);
-  color: var(--text-primary);
-  text-decoration: none;
-  font-size: 13px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
-}
-
-.archive-link:hover {
-  background: var(--hover-bg);
-  transform: translateY(-1px);
-}
-
-.archive-link svg {
-  width: 16px;
-  height: 16px;
-  color: var(--accent-purple);
-}
-
 .mode-card {
   display: flex;
   align-items: center;
@@ -1682,13 +1654,6 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
       </div>
     </div>
     <div class="nav-actions">
-      <a class="archive-link" href="#/archive" title="定时归档" aria-label="打开定时归档">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <circle cx="12" cy="12" r="9"/>
-          <polyline points="12 7 12 12 15 14"/>
-        </svg>
-        <span>定时归档</span>
-      </a>
       <button class="theme-toggle" id="themeToggle" title="切换主题" aria-label="切换浅色 / 深色主题">
         <svg class="sun-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <circle cx="12" cy="12" r="5"/>
