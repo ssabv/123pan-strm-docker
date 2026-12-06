@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -316,39 +317,60 @@ func (p *EmbyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // ---------- 身份识别 ----------
 
-func extractEmbyToken(r *http.Request) string {
+// extractEmbyTokens 按可信度收集请求里的全部 token 候选：请求头
+// （当前会话）优先，URL 里的 api_key 最后。旧实现 api_key 排在
+// Authorization 之前：同设备切换账号后，缓存的播放 URL 里残留的
+// 邀请用户 api_key 会盖掉管理员当前会话的 Authorization Token，
+// 管理员被认成邀请用户、外部 STRM 被拒。
+func extractEmbyTokens(r *http.Request) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		if t != "" && !seen[t] {
+			seen[t] = true
+			out = append(out, t)
+		}
+	}
 	for _, h := range []string{"X-Emby-Token", "X-MediaBrowser-Token"} {
-		if t := strings.TrimSpace(r.Header.Get(h)); t != "" {
-			return t
+		add(r.Header.Get(h))
+	}
+	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
+		add(authParam(auth, "Token"))
+		if v, ok := strings.CutPrefix(auth, "Bearer "); ok {
+			add(v)
 		}
 	}
 	for _, q := range []string{"api_key", "X-Emby-Token", "X-MediaBrowser-Token"} {
-		if v := r.URL.Query().Get(q); v != "" {
-			return v
-		}
+		add(r.URL.Query().Get(q))
 	}
-	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
-		if v := authParam(auth, "Token"); v != "" {
-			return v
-		}
-		if v, ok := strings.CutPrefix(auth, "Bearer "); ok && strings.TrimSpace(v) != "" {
-			return strings.TrimSpace(v)
-		}
+	return out
+}
+
+func extractEmbyToken(r *http.Request) string {
+	if toks := extractEmbyTokens(r); len(toks) > 0 {
+		return toks[0]
 	}
 	return ""
 }
 
 // authParam 从 MediaBrowser Client="..", Token="..", UserId=".." 形式里取参数。
+// 必须按参数边界匹配：旧实现用子串查找，Token= 会命中 AccessToken= 之类
+// 的同后缀参数，取到别人的值。
 func authParam(auth, key string) string {
-	i := strings.Index(strings.ToLower(auth), strings.ToLower(key)+"=")
-	if i < 0 {
+	if auth == "" {
 		return ""
 	}
-	rest := strings.TrimLeft(auth[i+len(key)+1:], "\"")
-	if j := strings.IndexAny(rest, "\","); j >= 0 {
-		rest = rest[:j]
+	re := regexp.MustCompile(`(?i)(?:^|[,;]\s*)` + regexp.QuoteMeta(key) + `\s*=\s*(?:"([^"]*)"|([^,;]+))`)
+	m := re.FindStringSubmatch(auth)
+	if m == nil {
+		return ""
 	}
-	return strings.TrimSpace(rest)
+	v := m[1]
+	if v == "" {
+		v = m[2]
+	}
+	return strings.TrimSpace(v)
 }
 
 func isGuidLike(s string) bool {
@@ -418,33 +440,103 @@ func sessionUserByToken(sessions []EmbySession, tok string) string {
 }
 
 func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, string) {
-	tok := extractEmbyToken(r)
-	if tok == "" {
-		return "", ""
+	uid, tok, _ := p.identityDetailed(r, body)
+	return uid, tok
+}
+
+// identityDetailed 逐个候选 token 解析身份，强证据（会话 AccessToken
+// 精确匹配 / 非管理员级 token 自证 UserId）优先；弱证据（管理员级
+// 凭据推断的唯一管理员）只作兜底。返回 strong 供 stream 判断能否
+// 覆盖签名链接里的 uid。
+func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok string, strong bool) {
+	toks := extractEmbyTokens(r)
+	if len(toks) == 0 {
+		return "", "", false
 	}
-	if sessions, err := p.client.SessionsByAPIKey(); err == nil {
-		if uid := sessionUserByToken(sessions, tok); uid != "" {
-			return uid, tok
+	hint := userIDHint(r, body)
+	// 候选按可信度排序，第一个能解析的即当前会话：不能让后面
+	// 缓存 URL 里的邀请 api_key（强证据）盖掉前面管理员会话
+	// token 的弱证据解析结果，否则又认反。
+	for _, t := range toks {
+		if u, st := p.resolveTokenIdentity(t, hint); u != "" {
+			return u, t, st
 		}
 	}
-	if hint := userIDHint(r, body); hint != "" {
+	return "", toks[0], false
+}
+
+// resolveTokenIdentity 解析单个 token 的主人。
+//
+// 关键陷阱：UserByID 核验 UserId 提示对管理员 token 不成立——管理员
+// token 能查任意用户，提示是邀请用户（客户端缓存的旧 UserId、
+// PlaybackInfo body、/Users/{id}/ 路径）时核验照样成功，管理员就被
+// 认成邀请用户。服务端 API Key 同理（api_key 参数可能就是它）。
+// 所以：先按会话 AccessToken 精确匹配；匹配不到时，若 token 是
+// 管理员级凭据（等于服务端 API Key，或能看到别人会话的
+// AccessToken），绝不接受非管理员的 UserId 提示，改认唯一管理员。
+func (p *EmbyProxy) resolveTokenIdentity(tok, hint string) (string, bool) {
+	adminLevel := p.client != nil && p.client.APIKey != "" && tok == p.client.APIKey
+	if !adminLevel {
+		if sessions, err := p.client.SessionsByAPIKey(); err == nil {
+			if uid := sessionUserByToken(sessions, tok); uid != "" {
+				return uid, true
+			}
+		}
+		if sessions, err := p.client.Sessions(tok); err == nil {
+			if uid := sessionUserByToken(sessions, tok); uid != "" {
+				return uid, true
+			}
+			for _, sess := range sessions {
+				if sess.AccessToken != "" && sess.AccessToken != tok {
+					adminLevel = true // 能看到别人会话的 token，必是管理员级
+					break
+				}
+			}
+		}
+	}
+	if hint != "" {
 		if u, err := p.client.UserByID(tok, hint); err == nil {
-			return u.ID, tok
-		} else {
+			if !adminLevel {
+				// 非管理员 token 只能查自己，核验成功即本人
+				return u.ID, true
+			}
+			if u.Policy.IsAdministrator {
+				return u.ID, false
+			}
+			log.Printf("[反代] 管理员级凭据带非管理员 UserId 提示，忽略提示 user=%s", hint)
+		} else if !adminLevel {
 			log.Printf("[反代] UserId 提示核验失败: %v", err)
 		}
 	}
-	if u, err := p.client.UserByToken(tok); err == nil {
-		return u.ID, tok
-	}
-	if sessions, err := p.client.Sessions(tok); err == nil {
-		if uid := sessionUserByToken(sessions, tok); uid != "" {
-			return uid, tok
+	if !adminLevel {
+		if u, err := p.client.UserByToken(tok); err == nil {
+			return u.ID, true
 		}
-	} else {
-		log.Printf("[反代] 通过 token 解析用户失败: %v", err)
+		return "", false
 	}
-	return "", tok
+	// 管理员级凭据但认不出具体管理员：只有一个管理员时认他，
+	// 多个则宁可认不出（拦截），也不能认成邀请用户。
+	if uid := p.soleAdministratorID(tok); uid != "" {
+		return uid, false
+	}
+	return "", false
+}
+
+func (p *EmbyProxy) soleAdministratorID(tok string) string {
+	users, err := p.client.ListUsers(tok)
+	if err != nil {
+		return ""
+	}
+	found := ""
+	for _, u := range users {
+		if u.Policy.IsAdministrator {
+			if found != "" && !sameEmbyUserID(found, u.ID) {
+				return ""
+			}
+			found = u.ID
+		}
+	}
+	return found
 }
 
 // ---------- PlaybackInfo 改写 ----------
@@ -1009,6 +1101,15 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		if !p.app.invites.VerifySign(sig, uid, itemID, expStr) {
 			http.Error(w, "播放链接签名无效", http.StatusForbidden)
 			return
+		}
+		// 签名链接是 bearer 票据，但请求若同时带当前会话 token 且能
+		// 强证据认出本人，以本人为准：同设备切账号后缓存的旧签名
+		// 链接（u=邀请用户）不能把管理员认成邀请用户；反之邀请用户
+		// 拿管理员的签名链接也不能冒充管理员。认不出才用签名 uid。
+		if tokUID, tok2, strong := p.identityDetailed(r, nil); tokUID != "" && !sameEmbyUserID(tokUID, uid) &&
+			(strong || p.isEmbyAdministrator(tokUID, tok2)) {
+			log.Printf("[播放] 签名 uid 与当前会话用户不一致，以当前会话为准 signed=%s session=%s", uid, tokUID)
+			uid, tok = tokUID, tok2
 		}
 	} else {
 		uid, tok = p.identity(r)
