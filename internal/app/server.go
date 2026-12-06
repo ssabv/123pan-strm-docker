@@ -761,6 +761,7 @@ func (a *App) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 
 // GET /play/{file_id}/{etag}/{size}/{filename} 以及 /play/{lib_id}/{idx}
 func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
+	log.Printf("[播放] /play 开始 带uid=%v", r.URL.Query().Get("u") != "")
 	rest := strings.TrimPrefix(r.URL.Path, "/play/")
 	parts := strings.Split(rest, "/")
 	if len(parts) == 2 {
@@ -787,9 +788,11 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 		fastMode := asString(cfg["mode"]) == "fast"
 		url := a.resolveProjectPlayURL(name, asString(fm["etag"]), firstInt64(fm, "size"), fastMode)
 		if isPlaceholderPlayURL(url) {
+			log.Printf("[播放] /play 拒绝 格式=旧版 原因=直链解析失败")
 			writeJSON(w, 502, map[string]any{"ok": false, "error": "播放直链解析失败"})
 			return
 		}
+		log.Printf("[播放] /play 302 格式=旧版 账号=项目账号 目标域名=%s", urlHostOnly(url))
 		http.Redirect(w, r, url, http.StatusFound)
 		return
 	}
@@ -812,26 +815,30 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 			sig := r.URL.Query().Get("s")
 			exp, _ := strconv.ParseInt(expStr, 10, 64)
 			if exp < time.Now().Unix() {
+				log.Printf("[播放] /play 拒绝 user=%s 原因=播放链接已过期", uid)
 				http.Error(w, "播放链接已过期", http.StatusForbidden)
 				return
 			}
 			if !a.invites.VerifySign(sig, uid, "play", parts[0], expStr) {
+				log.Printf("[播放] /play 拒绝 user=%s 原因=播放链接签名无效", uid)
 				http.Error(w, "播放链接签名无效", http.StatusForbidden)
 				return
 			}
 			inv, err := a.invites.ActiveByEmbyUser(uid)
 			if err != nil {
 				// 到期/撤销/未绑定都拒绝，不回退项目账号（H1）
+				log.Printf("[播放] /play 拒绝 user=%s 原因=到期/撤销/未绑定", uid)
 				http.Error(w, "邀请码账户已到期或已撤销，播放已停止", http.StatusForbidden)
 				return
 			}
 			url, err := a.cloud.Resolve(inv, filepath.Base(filename), etag, size)
 			if err != nil {
-				log.Printf("[播放] 邀请用户直链解析失败: %v", err)
+				log.Printf("[播放] /play 拒绝 user=%s 原因=邀请用户直链解析失败: %v", uid, err)
 				writeJSON(w, 502, map[string]any{"ok": false, "error": "播放直链解析失败"})
 				return
 			}
 			a.invites.MarkPlayed(inv.ID)
+			log.Printf("[播放] /play 302 user=%s 角色=邀请用户 目标域名=%s", uid, urlHostOnly(url))
 			http.Redirect(w, r, url, http.StatusFound)
 			return
 		}
@@ -840,9 +847,11 @@ func (a *App) handlePlay(w http.ResponseWriter, r *http.Request) {
 		fastMode := asString(cfg["mode"]) == "fast"
 		url := a.resolveProjectPlayURL(filename, etag, size, fastMode)
 		if isPlaceholderPlayURL(url) {
+			log.Printf("[播放] /play 拒绝 格式=新版 原因=直链解析失败")
 			writeJSON(w, 502, map[string]any{"ok": false, "error": "播放直链解析失败"})
 			return
 		}
+		log.Printf("[播放] /play 302 格式=新版 账号=项目账号 目标域名=%s", urlHostOnly(url))
 		http.Redirect(w, r, url, http.StatusFound)
 		return
 	}
