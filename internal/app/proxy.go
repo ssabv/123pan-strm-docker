@@ -293,42 +293,131 @@ func (p *EmbyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // ---------- 身份识别 ----------
 
 func extractEmbyToken(r *http.Request) string {
-	if t := strings.TrimSpace(r.Header.Get("X-Emby-Token")); t != "" {
-		return t
-	}
-	if q := r.URL.Query().Get("api_key"); q != "" {
-		return q
-	}
-	if q := r.URL.Query().Get("X-Emby-Token"); q != "" {
-		return q
-	}
-	auth := r.Header.Get("X-Emby-Authorization")
-	if auth == "" {
-		auth = r.Header.Get("Authorization")
-	}
-	if i := strings.Index(strings.ToLower(auth), "token="); i >= 0 {
-		rest := auth[i+len("token="):]
-		rest = strings.TrimLeft(rest, "\"")
-		if j := strings.IndexAny(rest, "\","); j >= 0 {
-			rest = rest[:j]
+	for _, h := range []string{"X-Emby-Token", "X-MediaBrowser-Token"} {
+		if t := strings.TrimSpace(r.Header.Get(h)); t != "" {
+			return t
 		}
-		return strings.TrimSpace(rest)
+	}
+	for _, q := range []string{"api_key", "X-Emby-Token", "X-MediaBrowser-Token"} {
+		if v := r.URL.Query().Get(q); v != "" {
+			return v
+		}
+	}
+	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
+		if v := authParam(auth, "Token"); v != "" {
+			return v
+		}
+		if v, ok := strings.CutPrefix(auth, "Bearer "); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
 	}
 	return ""
 }
 
+// authParam 从 MediaBrowser Client="..", Token="..", UserId=".." 形式里取参数。
+func authParam(auth, key string) string {
+	i := strings.Index(strings.ToLower(auth), strings.ToLower(key)+"=")
+	if i < 0 {
+		return ""
+	}
+	rest := strings.TrimLeft(auth[i+len(key)+1:], "\"")
+	if j := strings.IndexAny(rest, "\","); j >= 0 {
+		rest = rest[:j]
+	}
+	return strings.TrimSpace(rest)
+}
+
+func isGuidLike(s string) bool {
+	s = strings.ReplaceAll(strings.TrimSpace(s), "-", "")
+	if len(s) != 32 {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+// userIDHint 从请求里找客户端自报的 UserId（Authorization 参数 / 查询 / PlaybackInfo body）。
+// 只是提示，必须再用 token 向 Emby 核验，不能直接信任。
+func userIDHint(r *http.Request, body []byte) string {
+	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
+		if v := authParam(auth, "UserId"); isGuidLike(v) {
+			return v
+		}
+	}
+	for _, q := range []string{"UserId", "userId", "userid"} {
+		if v := r.URL.Query().Get(q); isGuidLike(v) {
+			return v
+		}
+	}
+	if len(body) > 0 {
+		var payload struct {
+			UserID string `json:"UserId"`
+		}
+		if json.Unmarshal(body, &payload) == nil && isGuidLike(payload.UserID) {
+			return payload.UserID
+		}
+	}
+	return ""
+}
+
+func deviceIDHint(r *http.Request) string {
+	for _, auth := range []string{r.Header.Get("X-Emby-Authorization"), r.Header.Get("Authorization")} {
+		if v := authParam(auth, "DeviceId"); v != "" {
+			return v
+		}
+	}
+	return r.URL.Query().Get("DeviceId")
+}
+
 // identity 返回 (embyUserID, token)。token 为空说明请求没带身份。
+// Emby 没有 /Users/Me（会把 "Me" 当 Guid 报 500），识别顺序：
+//  1. 请求里的 UserId 提示 + 用 token 调 /Users/{Id} 核验（非管理员只能查自己，防伪造）；
+//  2. /Users/Me（Jellyfin 兼容）；
+//  3. /Sessions 按 DeviceId 匹配，或会话只属于一个用户时采用。
 func (p *EmbyProxy) identity(r *http.Request) (string, string) {
+	return p.identityWithBody(r, nil)
+}
+
+func (p *EmbyProxy) identityWithBody(r *http.Request, body []byte) (string, string) {
 	tok := extractEmbyToken(r)
 	if tok == "" {
 		return "", ""
 	}
-	u, err := p.client.UserByToken(tok)
-	if err != nil {
-		log.Printf("[反代] 通过 token 解析用户失败: %v", err)
-		return "", tok
+	if hint := userIDHint(r, body); hint != "" {
+		if u, err := p.client.UserByID(tok, hint); err == nil {
+			return u.ID, tok
+		} else {
+			log.Printf("[反代] UserId 提示核验失败: %v", err)
+		}
 	}
-	return u.ID, tok
+	if u, err := p.client.UserByToken(tok); err == nil {
+		return u.ID, tok
+	}
+	if sessions, err := p.client.Sessions(tok); err == nil {
+		dev := deviceIDHint(r)
+		users := map[string]bool{}
+		for _, sess := range sessions {
+			if sess.UserID == "" {
+				continue
+			}
+			if dev != "" && sess.DeviceID == dev {
+				return sess.UserID, tok
+			}
+			users[sess.UserID] = true
+		}
+		if dev == "" && len(users) == 1 {
+			for uid := range users {
+				return uid, tok
+			}
+		}
+	} else {
+		log.Printf("[反代] 通过 token 解析用户失败: %v", err)
+	}
+	return "", tok
 }
 
 // ---------- PlaybackInfo 改写 ----------
@@ -356,7 +445,7 @@ func (p *EmbyProxy) handlePlaybackInfo(w http.ResponseWriter, r *http.Request) {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 
 	if resp.StatusCode == http.StatusOK {
-		rewritten, blocked, err := p.rewritePlaybackInfo(raw, r)
+		rewritten, blocked, err := p.rewritePlaybackInfo(raw, r, body)
 		if blocked {
 			// 邀请用户请求本地/外部媒体（或已到期）：不回 MediaSources，
 			// 避免把本地路径/外部直链泄露给无权播放的人。
@@ -403,7 +492,7 @@ func isHopHeader(k string) bool {
 //   - 到期/撤销用户一律拦截。
 //
 // 返回 blocked=true 时调用方回 403 且不透传上游响应。
-func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request) ([]byte, bool, error) {
+func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []byte) ([]byte, bool, error) {
 	var payload map[string]any
 	if err := json.Unmarshal(raw, &payload); err != nil {
 		return nil, false, err
@@ -412,7 +501,7 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request) ([]byte, bo
 	if !ok || len(sources) == 0 {
 		return nil, false, fmt.Errorf("响应中没有 MediaSources")
 	}
-	uid, _ := p.identity(r)
+	uid, _ := p.identityWithBody(r, reqBody)
 	if uid == "" {
 		// 没有身份就不改写，避免把直链暴露给未认证请求
 		return nil, false, fmt.Errorf("未能识别请求用户")
