@@ -533,7 +533,9 @@ func (p *EmbyProxy) rewritePlaybackInfo(raw []byte, r *http.Request, reqBody []b
 			itemID = pathBaseItemID(r.URL.Path)
 		}
 		msPath, _ := ms["Path"].(string)
-		kind := p.classifySource(itemID, msPath)
+		msID0, _ := ms["Id"].(string)
+		msProtocol, _ := ms["Protocol"].(string)
+		kind := p.classifySource(itemID, msID0, msPath, msProtocol)
 		if kind != mediaProject && kind != mediaExternalHTTP {
 			if inv != nil {
 				// 邀请用户：本地来源直接剔除，全部剔除则拦截
@@ -620,15 +622,44 @@ func (p *EmbyProxy) classifyContent(content string) mediaKind {
 	return mediaAdminOnly
 }
 
-// classifyItem 按 Emby 条目路径分类，并返回 STRM 内容
-// （本项目供解析直链，外部 HTTP 供 302）。
 func (p *EmbyProxy) classifyItem(itemID string) (mediaKind, string) {
-	embyPath, err := p.client.ItemPath(itemID)
+	return p.classifyItemSource(itemID, "")
+}
+
+// classifyItemSource 照 MediaWarp VideosHandler 分类：查 Emby 条目
+// （Fields=Path,MediaSources），条目 Path 是 .strm 且来源 Protocol=Http 时，
+// 来源 Path 就是 STRM 内容 URL，直接按内容分类——不读本机 .strm 文件、
+// 不依赖 STRM_PATH_MAP（外部 STRM 不在本机卷里时旧逻辑读不到文件、
+// 分类 unknown，管理员被透传 Emby 走中转，这就是上一版没生效的根因）。
+// Emby 没给 MediaSources 时才回退读本机文件。
+func (p *EmbyProxy) classifyItemSource(itemID, msID string) (mediaKind, string) {
+	item, err := p.client.ItemMedia(itemID)
 	if err != nil {
-		log.Printf("[播放] 查询条目路径失败 item=%s: %v", itemID, err)
+		log.Printf("[播放] 查询条目媒体源失败 item=%s: %v", itemID, err)
 		return mediaUnknown, ""
 	}
-	return p.classifyPath(embyPath)
+	if !strings.HasSuffix(strings.ToLower(item.Path), ".strm") {
+		return mediaAdminOnly, "" // 本地文件，MediaWarp 同样透传 Emby
+	}
+	var picked *EmbyMediaSource
+	for i := range item.MediaSources {
+		ms := &item.MediaSources[i]
+		if msID != "" && strings.EqualFold(ms.ID, msID) {
+			picked = ms
+			break
+		}
+		if picked == nil && ms.Path != "" {
+			picked = ms
+		}
+	}
+	if picked != nil && (strings.EqualFold(picked.Protocol, "Http") ||
+		strings.HasPrefix(picked.Path, "http://") || strings.HasPrefix(picked.Path, "https://")) {
+		if kind := p.classifyContent(picked.Path); kind == mediaProject || kind == mediaExternalHTTP {
+			return kind, strings.TrimSpace(picked.Path)
+		}
+	}
+	// 回退：读本机 .strm 文件（配置了路径映射时）
+	return p.classifyPath(item.Path)
 }
 
 // classifyPath 按路径/链接分类：.strm 读内容判断，http 链接看是不是本项目
@@ -660,13 +691,19 @@ func (p *EmbyProxy) classifyPath(embyPath string) (mediaKind, string) {
 	return mediaAdminOnly, ""
 }
 
-// classifySource 给 PlaybackInfo 的单个 MediaSource 分类：先看来源 Path，
-// 判断不了再查条目路径。
-func (p *EmbyProxy) classifySource(itemID, msPath string) mediaKind {
-	if kind, _ := p.classifyPath(msPath); kind != mediaUnknown {
+// classifySource 给 PlaybackInfo 的单个 MediaSource 分类（照 MediaWarp
+// ModifyPlaybackInfo：来源 Path 即 STRM 内容 URL、Protocol=Http）：
+// 先按来源 Path/Protocol 判断，判断不了再查条目 MediaSources。
+func (p *EmbyProxy) classifySource(itemID, msID, msPath, msProtocol string) mediaKind {
+	if strings.HasPrefix(msPath, "http://") || strings.HasPrefix(msPath, "https://") {
+		if kind := p.classifyContent(msPath); kind == mediaProject || kind == mediaExternalHTTP {
+			return kind
+		}
+	}
+	if kind, _ := p.classifyPath(msPath); kind != mediaUnknown && kind != mediaAdminOnly {
 		return kind
 	}
-	kind, _ := p.classifyItem(itemID)
+	kind, _ := p.classifyItemSource(itemID, msID)
 	return kind
 }
 
@@ -774,7 +811,13 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	kind, content := p.classifyItem(itemID)
+	msID := ""
+	for k, vs := range r.URL.Query() {
+		if strings.EqualFold(k, "MediaSourceId") && len(vs) > 0 {
+			msID = vs[0]
+		}
+	}
+	kind, content := p.classifyItemSource(itemID, msID)
 	if kind == mediaExternalHTTP {
 		if inv != nil {
 			// 外部 STRM 只有管理员能播，邀请用户拒绝且不泄露直链
@@ -782,13 +825,9 @@ func (p *EmbyProxy) handleStream(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "该媒体仅管理员可播放", http.StatusForbidden)
 			return
 		}
-		// 管理员：像 MediaWarp 一样 302 到 STRM 内容 URL，客户端直连源站，
-		// 不走 Emby 中转；302 前校验防内容指向本机/内网地址。
-		if err := validateUpstreamURL(content); err != nil {
-			log.Printf("[播放] 外部 STRM 直链校验拒绝 item=%s user=%s: %v", itemID, uid, err)
-			http.Error(w, "外部直链地址不允许", http.StatusForbidden)
-			return
-		}
+		// 管理员：照 MediaWarp VideosHandler 302 到 STRM 内容 URL，客户端
+		// 直连源站，不走 Emby 中转。外部 STRM 常指向局域网 Alist/OpenList，
+		// 不做内网地址拒绝（MediaWarp 也不拦；仅管理员可达，邀请已拒绝）。
 		log.Printf("[播放] 外部 STRM 302 item=%s user=%s", itemID, uid)
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, content, http.StatusFound)
