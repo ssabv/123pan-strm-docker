@@ -1760,7 +1760,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
       <div class="spa-stats spa-wide" id="spaInviteStats" aria-live="polite"></div>
       <div class="glass-card spa-wide">
         <div class="card-header"><div class="card-icon blue" aria-hidden="true">＋</div><h2 class="card-title">创建用户</h2></div>
-        <p class="spa-message">管理员直接创建：自动开 Emby 账号并绑定该用户的 123 网盘账号。公开注册已关闭，用户不用访问注册页。</p>
+        <p class="spa-message">管理员直接创建：自动开 Emby 账号并绑定该用户的 123 网盘账号。公开注册已关闭，用户不用访问注册页。新用户默认所有媒体库可见。提醒：Emby 里有管理权限的用户就是管理员（可播本地/外部 STRM），别给邀请用户开管理权限。</p>
         <div class="spa-form-grid">
           <div class="form-group"><label class="form-label" for="spaUserName">用户名</label><input class="vp-input" id="spaUserName" maxlength="32" aria-label="用户名" placeholder="Emby 登录名"></div>
           <div class="form-group"><label class="form-label" for="spaUserPassword">密码</label><input class="vp-input" id="spaUserPassword" type="password" aria-label="密码" placeholder="留空自动生成" autocomplete="new-password"></div>
@@ -1986,7 +1986,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
           <label class="form-label" for="proxyPrefetchTtl">预提取缓存有效期（小时）</label>
           <input type="number" class="vp-input" id="proxyPrefetchTtl" min="1" max="720" placeholder="2">
         </div>
-        <p style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">保存后立即生效（启停、换端口、换 Emby 地址都不用重启）；界面保存的设置优先于同名环境变量。</p>
+        <p style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">保存后立即生效（启停、换端口、换 Emby 地址都不用重启）；界面保存的设置优先于同名环境变量。提醒：Emby 里有管理权限的用户就是管理员；面板创建的新用户默认所有媒体库可见。</p>
         <button class="vp-btn success" onclick="saveProxyCfg()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
             <polyline points="20 6 9 17 4 12"/>
