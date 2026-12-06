@@ -1293,6 +1293,39 @@ func (p *EmbyProxy) classifyItemSource(itemID, msID string) (mediaKind, string) 
 	return p.classifyPath(item.Path)
 }
 
+type classifiedSource struct {
+	kind    mediaKind
+	content string
+}
+
+// classifyItemAllSources 多版本：逐个 MediaSource 分类，详情预提取全覆盖。
+func (p *EmbyProxy) classifyItemAllSources(itemID string) []classifiedSource {
+	item, err := p.client.ItemMedia(itemID)
+	if err != nil || !strings.HasSuffix(strings.ToLower(item.Path), ".strm") {
+		kind, content := p.classifyItem(itemID)
+		return []classifiedSource{{kind, content}}
+	}
+	var out []classifiedSource
+	seen := map[string]bool{}
+	for i := range item.MediaSources {
+		ms := &item.MediaSources[i]
+		if ms.Path == "" || seen[ms.Path] {
+			continue
+		}
+		seen[ms.Path] = true
+		if strings.EqualFold(ms.Protocol, "Http") || strings.HasPrefix(ms.Path, "http://") || strings.HasPrefix(ms.Path, "https://") {
+			if kind := p.classifyContent(ms.Path); kind == mediaProject || kind == mediaExternalHTTP {
+				out = append(out, classifiedSource{kind, strings.TrimSpace(ms.Path)})
+			}
+		}
+	}
+	if len(out) == 0 {
+		kind, content := p.classifyPath(item.Path)
+		return []classifiedSource{{kind, content}}
+	}
+	return out
+}
+
 // classifyPath 按路径/链接分类：.strm 读内容判断，http 链接看是不是本项目
 // 格式或外部直链，其余（本地文件）一律管理员专属。
 // 外部 HTTP STRM 保留内容 URL，供管理员 stream 时 302（不走 Emby 中转）。

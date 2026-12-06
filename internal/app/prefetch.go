@@ -162,7 +162,7 @@ func (p *EmbyProxy) prefetchCurrent(uid string, inv *Invite, itemID, content str
 	if _, ok := p.cache.get(directLinkKey(uid, itemID, content)); ok {
 		return // 已缓存（含详情预提取），stream 直接命中
 	}
-	key := uid + "\x00" + itemID
+	key := directLinkKey(uid, itemID, content) // 多版本按内容区分，逐个提取
 	p.inflightMu.Lock()
 	if p.inflight == nil {
 		p.inflight = map[string]bool{}
@@ -276,7 +276,7 @@ func (p *EmbyProxy) prefetchExternal(uid, itemID, content, ua string) {
 	if _, ok := p.cache.get(directLinkKey(uid, itemID, content)); ok {
 		return
 	}
-	key := uid + "\x00" + itemID
+	key := directLinkKey(uid, itemID, content)
 	p.inflightMu.Lock()
 	if p.inflight == nil {
 		p.inflight = map[string]bool{}
@@ -431,35 +431,36 @@ func (p *EmbyProxy) prefetchDetailAsync(r *http.Request, items []detailItem) {
 					p.prefetchSem <- struct{}{}
 					defer func() { <-p.prefetchSem }()
 				}
-				// 按 Emby 条目内容分类（主机校验），理由同 prefetchNext；
-				// Emby 没给 MediaSources 时 classifyItem 内部才回退读本机文件。
-				kind, content := p.classifyItem(it.ID)
-				log.Printf("[预提取] 详情分类 item=%s user=%s 分类=%s", it.ID, uid, kind)
-				if kind == mediaExternalHTTP {
-					if inv != nil {
-						log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=邀请用户不能播外部STRM", it.ID, uid)
-						return
+				// 多版本逐个提取：每个 MediaSource 都分类解析（内部+外部）
+				for _, src := range p.classifyItemAllSources(it.ID) {
+					kind, content := src.kind, src.content
+					log.Printf("[预提取] 详情分类 item=%s user=%s 分类=%s", it.ID, uid, kind)
+					if kind == mediaExternalHTTP {
+						if inv != nil {
+							log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=邀请用户不能播外部STRM", it.ID, uid)
+							continue
+						}
+						p.resolveExternalCached(uid, it.ID, content, r.UserAgent())
+						continue
 					}
-					p.resolveExternalCached(uid, it.ID, content, r.UserAgent())
-					return
+					if kind != mediaProject {
+						log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=本地/未知媒体 分类=%s", it.ID, uid, kind)
+						continue
+					}
+					if inv == nil && !p.opt.FallbackGlobal {
+						log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=管理员项目账号回退关闭", it.ID, uid)
+						continue
+					}
+					if _, ok := p.cache.get(directLinkKey(uid, it.ID, content)); ok {
+						log.Printf("[预提取] 详情缓存命中 item=%s user=%s", it.ID, uid)
+						continue
+					}
+					if _, err := p.resolveCached(uid, inv, it.ID, content); err != nil {
+						log.Printf("[预提取] 详情解析直链失败 item=%s user=%s: %v", it.ID, uid, err)
+						continue
+					}
+					log.Printf("[预提取] 详情直链已缓存 item=%s user=%s", it.ID, uid)
 				}
-				if kind != mediaProject {
-					log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=本地/未知媒体 分类=%s", it.ID, uid, kind)
-					return
-				}
-				if inv == nil && !p.opt.FallbackGlobal {
-					log.Printf("[预提取] 详情跳过 item=%s user=%s 原因=管理员项目账号回退关闭", it.ID, uid)
-					return
-				}
-				if _, ok := p.cache.get(directLinkKey(uid, it.ID, content)); ok {
-					log.Printf("[预提取] 详情缓存命中 item=%s user=%s", it.ID, uid)
-					return // 已缓存
-				}
-				if _, err := p.resolveCached(uid, inv, it.ID, content); err != nil {
-					log.Printf("[预提取] 详情解析直链失败 item=%s user=%s: %v", it.ID, uid, err)
-					return
-				}
-				log.Printf("[预提取] 详情直链已缓存 item=%s user=%s", it.ID, uid)
 			}(it, key)
 		}
 		wg.Wait()
