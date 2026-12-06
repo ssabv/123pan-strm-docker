@@ -136,7 +136,7 @@ func TestIndexServesSPA(t *testing.T) {
 	for _, marker := range []string{
 		"#/overview", "#/library", "#/archive", "#/invites", "#/proxy",
 		"概览", "媒体库", "归档", "邀请码", "反代设置",
-		"基础设置", "Emby 反代设置", "屏蔽客户端 UA", "预提取下一集直链",
+		"基础设置", "Emby 反代设置", "屏蔽客户端 UA", "预提取直链（浏览+下一集）",
 		"保存秒传 JSON", "已保存的秒传库", "运行日志",
 		"新建归档任务", "运行历史", "使用须知", "创建用户", "续 30 天",
 		"/api/archive/jobs", "/api/admin/invites", "hashchange",
