@@ -242,8 +242,10 @@ type EmbyProxy struct {
 	inflight     map[string]bool
 	prefetchDone chan struct{} // 仅测试同步用
 
-	adminMu    sync.Mutex
-	adminCache map[string]adminCacheEntry
+	adminMu     sync.Mutex
+	adminCache  map[string]adminCacheEntry
+	adminRoster map[string]bool // API Key 拉到的管理员名单（归一化 Guid）
+	rosterExp   time.Time
 }
 
 type adminCacheEntry struct {
@@ -455,6 +457,9 @@ func (p *EmbyProxy) identityDetailed(r *http.Request, body []byte) (uid, tok str
 		return "", "", false
 	}
 	hint := userIDHint(r, body)
+	if p.inAdminRoster(hint) {
+		return hint, toks[0], true
+	}
 	// 候选按可信度排序，第一个能解析的即当前会话：不能让后面
 	// 缓存 URL 里的邀请 api_key（强证据）盖掉前面管理员会话
 	// token 的弱证据解析结果，否则又认反。
@@ -849,12 +854,50 @@ func (p *EmbyProxy) lookupPlayUserWithToken(uid, tok string) (inv *Invite, inact
 	return nil, false
 }
 
+// adminRosterSet 用服务端 API Key 列 Emby 用户，IsAdministrator 的
+// 绑定为管理员名单，缓存 5 分钟。身份识别优先认这份名单。
+func (p *EmbyProxy) adminRosterSet() map[string]bool {
+	p.adminMu.Lock()
+	if p.adminRoster != nil && time.Now().Before(p.rosterExp) {
+		r := p.adminRoster
+		p.adminMu.Unlock()
+		return r
+	}
+	p.adminMu.Unlock()
+	if p.client == nil || p.client.APIKey == "" {
+		return nil
+	}
+	users, err := p.client.ListUsers("")
+	if err != nil {
+		log.Printf("[反代] API Key 拉管理员名单失败: %v", err)
+		return nil
+	}
+	roster := map[string]bool{}
+	for _, u := range users {
+		if u.Policy.IsAdministrator && u.ID != "" {
+			roster[normalizeEmbyUserID(u.ID)] = true
+		}
+	}
+	p.adminMu.Lock()
+	p.adminRoster = roster
+	p.rosterExp = time.Now().Add(5 * time.Minute)
+	p.adminMu.Unlock()
+	return roster
+}
+
+func (p *EmbyProxy) inAdminRoster(uid string) bool {
+	return uid != "" && p.adminRosterSet()[normalizeEmbyUserID(uid)]
+}
+
 // isEmbyAdministrator 查 Emby 用户 Policy.IsAdministrator（30 秒缓存，
 // 只缓存成功结果）。优先 API Key 查任意用户；无 API Key 时用客户端
 // token 查自己。查不到返回 false，调用方回退绑定判定，不误放邀请用户。
 func (p *EmbyProxy) isEmbyAdministrator(uid, tok string) bool {
 	if uid == "" || p.client == nil {
 		return false
+	}
+	if p.inAdminRoster(uid) {
+		return true
 	}
 	key := normalizeEmbyUserID(uid)
 	p.adminMu.Lock()
