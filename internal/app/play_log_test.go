@@ -2,9 +2,11 @@ package app
 
 import (
 	"bytes"
+	"errors"
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 )
@@ -48,5 +50,19 @@ func TestDetailedPlayLogNoSecrets(t *testing.T) {
 	}
 	if got := urlHostOnly("https://cdn.example.com:8443/a/b?x=1"); got != "cdn.example.com:8443" {
 		t.Fatalf("urlHostOnly=%q", got)
+	}
+}
+
+// 失败路径的 url.Error 带完整 URL，api_key/签名不能进日志。
+func TestRedactLogErrStripsQuery(t *testing.T) {
+	err := &url.Error{Op: "Post", URL: "http://emby.local:8096/Items/x/PlaybackInfo?api_key=SECRETKEY&s=SIGN", Err: errors.New("connection refused")}
+	got := redactLogErr(err)
+	for _, bad := range []string{"SECRETKEY", "SIGN", "api_key"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("脱敏后仍含 %q: %s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "emby.local:8096/Items/x/PlaybackInfo") {
+		t.Fatalf("应保留 host/path: %s", got)
 	}
 }

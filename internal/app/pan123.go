@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -169,7 +170,7 @@ func (p *Pan123) doRequest(method, actionURL string, params url.Values, jsonBody
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, errors.New(redactLogErr(err))
 	}
 	defer resp.Body.Close()
 	b, _ := io.ReadAll(resp.Body)

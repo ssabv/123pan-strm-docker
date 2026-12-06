@@ -215,7 +215,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 	realURL = string(decoded)
 	// 上游返回 URL 先校验 https + host 白名单再请求（M7，防 SSRF）
 	if err := validateUpstreamURL(realURL); err != nil {
-		log.Printf("[播放] 上游链接校验失败: %v", err)
+		log.Printf("[播放] 上游链接校验失败: %s", redactLogErr(err))
 		return ""
 	}
 
@@ -277,7 +277,7 @@ func (a *App) getFileURLOnce(name, etag string, size int64, fastMode bool) strin
 			return ""
 		}
 		if err := validateUpstreamURL(finalURL); err != nil {
-			log.Printf("[播放] 直链校验失败: %v", err)
+			log.Printf("[播放] 直链校验失败: %s", redactLogErr(err))
 			return ""
 		}
 		// 日志不打直链（M6）

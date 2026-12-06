@@ -340,7 +340,7 @@ func (p *EmbyProxy) handleDetail(w http.ResponseWriter, r *http.Request) {
 	upReq.Host = p.up.Host
 	resp, err := (&http.Client{Timeout: 60 * time.Second}).Do(upReq)
 	if err != nil {
-		log.Printf("[反代] 详情上游失败: %v", err)
+		log.Printf("[反代] 详情上游失败: %s", redactLogErr(err))
 		http.Error(w, "上游 Emby 不可达", http.StatusBadGateway)
 		return
 	}

@@ -277,7 +277,7 @@ func resolveRedirect(downloadLink string) (string, error) {
 	req.Header.Set("Referer", "https://yun.123pan.com/")
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", errors.New(redactLogErr(err))
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusFound || resp.StatusCode == http.StatusMovedPermanently ||
