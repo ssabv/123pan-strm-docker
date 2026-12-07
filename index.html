@@ -124,9 +124,9 @@ body {
 }
 
 .wrap {
-  max-width: 1400px;
+  max-width: 1320px;
   margin: 0 auto;
-  padding: 28px 24px;
+  padding: 28px 28px;
   position: relative;
   z-index: 1;
 }
@@ -135,8 +135,8 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 20px;
-  padding: 14px 20px;
+  margin-bottom: 16px;
+  padding: 13px 22px;
   background: var(--glass-bg);
   backdrop-filter: blur(40px) saturate(180%);
   -webkit-backdrop-filter: blur(40px) saturate(180%);
@@ -360,7 +360,7 @@ body {
   border: 1px solid var(--glass-border);
   border-radius: 20px;
   box-shadow: var(--glass-shadow);
-  padding: 20px;
+  padding: 22px;
   margin-bottom: 16px;
 }
 
@@ -399,7 +399,7 @@ body {
 }
 
 .form-group {
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .form-label {
@@ -407,7 +407,7 @@ body {
   font-size: 12px;
   font-weight: 500;
   color: var(--text-secondary);
-  margin-bottom: 6px;
+  margin-bottom: 7px;
   padding-left: 2px;
 }
 
@@ -534,6 +534,7 @@ body {
   border: none;
   border-radius: 12px;
   padding: 12px 18px;
+  min-height: 44px;
   font-weight: 500;
   font-size: 14px;
   font-family: inherit;
@@ -544,6 +545,7 @@ body {
   justify-content: center;
   gap: 6px;
   letter-spacing: -0.01em;
+  white-space: nowrap;
 }
 
 .vp-btn:hover {
@@ -568,6 +570,10 @@ body {
   background: #1e7e34;
   color: white;
   width: 100%;
+}
+
+.vp-btn.success:not(.sm) {
+  margin-top: 16px;
 }
 
 .vp-btn.success:hover {
@@ -598,6 +604,7 @@ body {
   padding: 8px 14px;
   font-size: 12px;
   border-radius: 10px;
+  min-height: 34px;
   height: 34px;
 }
 
@@ -607,8 +614,10 @@ body {
 
 .lib-toolbar {
   display: flex;
-  gap: 8px;
-  margin-bottom: 14px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
 }
 
 .lib-list {
@@ -688,7 +697,7 @@ body {
 
 .lib-actions {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -1593,29 +1602,38 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
   .spa-tabs a { flex: 1; min-width: 0; justify-content: center; padding: 0 2px; font-size: 12px; }
 }
 .spa-tabs a[aria-current="page"] { background: var(--accent-blue); color: #fff; }
-.spa-view { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+.spa-view { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .spa-view.active { display: grid; }
 .spa-view > .glass-card { min-width: 0; }
 .spa-view > .spa-wide { grid-column: 1 / -1; }
 .spa-intro { padding: 22px; }
 .spa-intro h2 { font-size: 21px; margin-bottom: 6px; }
 .spa-intro p { color: var(--text-secondary); font-size: 13px; }
-.spa-links { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+.spa-links { display: flex; gap: 12px 16px; flex-wrap: wrap; margin-top: 16px; }
 .spa-links a { color: var(--accent-blue); text-decoration: none; font-size: 13px; }
-.spa-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.spa-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .spa-form-grid .form-group { margin: 0; min-width: 0; }
-.spa-form-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+.spa-form-grid .form-group.col-span, .spa-form-grid .col-span { grid-column: 1 / -1; }
+.spa-form-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 18px; align-items: center; }
+#spaArchiveFolderID { flex: 1 1 auto; min-width: 0; }
+#spaArchiveFolderID + .vp-btn { flex-shrink: 0; }
+.spa-filter-bar { display: grid; grid-template-columns: 1fr 220px; gap: 12px; margin-bottom: 4px; }
+.spa-filter-bar .vp-input, .spa-filter-bar .vp-select { min-width: 0; }
+.spa-check-row { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-top: 4px; }
+.spa-check-row .form-label { display: inline-flex; align-items: center; gap: 8px; margin: 0; padding: 0; cursor: pointer; font-size: 13px; color: var(--text-primary); }
+.spa-check-row input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent-blue); flex-shrink: 0; }
 .spa-table-wrap { width: 100%; overflow-x: auto; }
 .spa-table { width: 100%; border-collapse: collapse; font-size: 13px; }
-.spa-table th, .spa-table td { padding: 10px 8px; border-bottom: 1px solid var(--divider); text-align: left; vertical-align: middle; }
+.spa-table th, .spa-table td { padding: 12px 10px; border-bottom: 1px solid var(--divider); text-align: left; vertical-align: middle; }
 .spa-table th { color: var(--text-secondary); font-size: 12px; white-space: nowrap; }
 .spa-table td { overflow-wrap: anywhere; }
-.spa-table .vp-btn { margin: 2px; }
-.spa-stats { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
-.spa-stat { flex: 1; min-width: 110px; padding: 14px; }
+.spa-table td:last-child { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.spa-table .vp-btn { margin: 0; }
+.spa-stats { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+.spa-stat { flex: 1; min-width: 110px; padding: 16px; }
 .spa-stat b { display: block; font-size: 20px; }
 .spa-stat span { color: var(--text-secondary); font-size: 12px; }
-.spa-message { min-height: 20px; color: var(--text-secondary); font-size: 13px; }
+.spa-message { min-height: 20px; color: var(--text-secondary); font-size: 13px; margin-bottom: 16px; }
 .spa-codes { display: none; margin-top: 12px; padding: 12px; border: 1px dashed var(--input-border); border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .spa-folder-list { max-height: 55vh; overflow-y: auto; }
 .spa-folder-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--divider); }
@@ -1627,6 +1645,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
   .spa-view { grid-template-columns: minmax(0, 1fr); gap: 10px; }
   .spa-view > .spa-wide { grid-column: auto; }
   .spa-form-grid { grid-template-columns: minmax(0, 1fr); }
+  .spa-filter-bar { grid-template-columns: minmax(0, 1fr); }
   .spa-table { min-width: 680px; }
 }
 </style>
@@ -1704,6 +1723,8 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
           <div class="form-group"><label class="form-label" for="spaArchiveBase">服务地址（可选）</label><input class="vp-input" id="spaArchiveBase" aria-label="归档服务地址"></div>
           <div class="form-group"><label class="form-label" for="spaArchiveDeleteMode">删除策略</label><select class="vp-select" id="spaArchiveDeleteMode" aria-label="归档删除策略"><option value="trash">移入回收站</option><option value="permanent">彻底删除</option></select></div>
           <div class="form-group"><label class="form-label" for="spaArchiveDeleteStrategy">删除范围</label><select class="vp-select" id="spaArchiveDeleteStrategy" aria-label="归档删除范围"><option value="file">仅删除已成功处理的文件</option><option value="folder">删除整个目录</option></select></div>
+        </div>
+        <div class="spa-check-row">
           <label class="form-label"><input id="spaArchiveSubtitles" type="checkbox" checked aria-label="包含字幕"> 下载字幕</label>
           <label class="form-label"><input id="spaArchiveDelete" type="checkbox" aria-label="生成后删除云盘文件"> 生成后删除云盘文件</label>
           <label class="form-label"><input id="spaArchiveEnabled" type="checkbox" checked aria-label="启用定时任务"> 启用定时</label>
@@ -1739,7 +1760,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
       </div>
       <div class="glass-card spa-wide">
         <div class="card-header"><div class="card-icon purple" aria-hidden="true">☷</div><h2 class="card-title">邀请码列表</h2></div>
-        <div class="spa-form-actions"><input class="vp-input" id="spaInviteSearch" aria-label="搜索邀请码、备注或用户" placeholder="搜索备注 / 用户 / 尾号"><select class="vp-select" id="spaInviteFilter" aria-label="按邀请码状态筛选"><option value="">全部状态</option><option value="unused">未使用</option><option value="claimed">已开户</option><option value="registering">注册中</option><option value="expired">已到期</option><option value="revoked">已撤销</option></select></div>
+        <div class="spa-filter-bar"><input class="vp-input" id="spaInviteSearch" aria-label="搜索邀请码、备注或用户" placeholder="搜索备注 / 用户 / 尾号"><select class="vp-select" id="spaInviteFilter" aria-label="按邀请码状态筛选"><option value="">全部状态</option><option value="unused">未使用</option><option value="claimed">已开户</option><option value="registering">注册中</option><option value="expired">已到期</option><option value="revoked">已撤销</option></select></div>
         <div class="spa-form-actions"><button class="vp-btn secondary" type="button" onclick="spaLoadInvites()">刷新</button></div>
         <p class="spa-message" id="spaInviteMessage" role="status" aria-live="polite"></p>
         <div class="spa-table-wrap"><table class="spa-table"><thead><tr><th>尾号</th><th>状态</th><th>备注</th><th>Emby 用户</th><th>网盘账号</th><th>到期</th><th>播放</th><th>操作</th></tr></thead><tbody id="spaInviteRows"></tbody></table></div>
@@ -1859,11 +1880,12 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
           <h2 class="card-title">基础设置</h2>
         </div>
         
+        <div class="spa-form-grid">
         <div class="form-group">
           <label class="form-label" for="panUser">123 账号</label>
           <input type="text" class="vp-input" id="panUser" placeholder="输入手机号">
         </div>
-        
+
         <div class="form-group">
           <label class="form-label" for="panPass">123 密码</label>
           <div class="pwd-wrap">
@@ -1871,18 +1893,18 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
             <button type="button" class="pwd-toggle" id="panPassToggle" aria-label="显示密码"></button>
           </div>
         </div>
-        
+
         <div class="form-group">
           <label class="form-label" for="outDir">STRM 输出目录</label>
           <input type="text" class="vp-input" id="outDir" placeholder="/strm">
         </div>
-        
+
         <div class="form-group">
           <label class="form-label" for="srvBase">服务地址</label>
           <input type="text" class="vp-input" id="srvBase" placeholder="192.168.x.x:8000">
         </div>
-        
-        <div class="form-group">
+
+        <div class="form-group col-span">
           <label class="form-label" for="cacheFolderName">缓存目录（可选）</label>
           <div style="display:flex;gap:8px">
             <input type="text" class="vp-input" id="cacheFolderName" placeholder="未指定：播放时自动创建并 24h 清理" readonly style="flex:1;background:rgba(128,128,128,.06)">
@@ -1890,6 +1912,7 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
             <button class="vp-btn ghost sm" onclick="clearCacheFolder()" title="恢复自动创建模式">清除</button>
           </div>
           <p style="margin:6px 0 0;font-size:12px;color:var(--text-dim, #94a3b8)">手动指定后播放直接使用该文件夹，不再自动创建/清理；避免同名冲突可自己建好文件夹再选</p>
+        </div>
         </div>
         
         <button class="vp-btn success" onclick="saveCfg()">
@@ -1911,7 +1934,8 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
         </div>
         <p id="proxyStatus" style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">加载中...</p>
 
-        <div class="form-group" style="display:flex;align-items:center;justify-content:space-between">
+        <div class="spa-form-grid">
+        <div class="form-group col-span" style="display:flex;align-items:center;justify-content:space-between">
           <label class="form-label" for="proxyEnable" style="margin:0">启用反代</label>
           <label class="vp-toggle"><input id="proxyEnable" type="checkbox" aria-label="启用反代"><span class="vp-toggle-slider"></span></label>
         </div>
@@ -1947,11 +1971,12 @@ button:focus-visible, a:focus-visible, .vp-dropdown-btn:focus-visible, .input-gr
           <label class="form-label" for="proxyPrefetch" style="margin:0">预提取直链（详情+下一集）</label>
           <label class="vp-toggle"><input id="proxyPrefetch" type="checkbox" aria-label="预提取直链（详情+下一集）"><span class="vp-toggle-slider"></span></label>
         </div>
-        <div class="form-group">
+        <div class="form-group col-span">
           <label class="form-label" for="proxyPrefetchTtl">预提取缓存有效期（小时）</label>
           <input type="number" class="vp-input" id="proxyPrefetchTtl" min="1" max="720" placeholder="2">
         </div>
-        <p style="margin:0 0 12px;font-size:12px;color:var(--text-dim, #94a3b8)">保存后立即生效（启停、换端口、换 Emby 地址都不用重启）；界面保存的设置优先于同名环境变量。提醒：Emby 里有管理权限的用户就是管理员；面板创建的新用户默认所有媒体库可见。</p>
+        <p class="col-span" style="margin:0;font-size:12px;color:var(--text-dim, #94a3b8)">保存后立即生效（启停、换端口、换 Emby 地址都不用重启）；界面保存的设置优先于同名环境变量。提醒：Emby 里有管理权限的用户就是管理员；面板创建的新用户默认所有媒体库可见。</p>
+        </div>
         <button class="vp-btn success" onclick="saveProxyCfg()">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="14" height="14">
             <polyline points="20 6 9 17 4 12"/>
