@@ -6,69 +6,85 @@ package app
 
 const sharedHeadCSS = `
 :root{
-  --bg:#f5f5f7; --card:#ffffff; --line:rgba(0,0,0,.08); --text:#1d1d1f; --muted:#6e6e73; --tertiary:#8e8e93;
-  --accent:#0071e3; --ok:#1e7e34; --danger:#c92a2a; --warn:#c2410c; --purple:#af52de;
-  --input:rgba(255,255,255,.9); --hover:rgba(0,0,0,.03); --shadow:0 8px 32px rgba(31,38,135,.08);
-  --ring:rgba(0,113,227,.12); --glass-bg:rgba(255,255,255,.7); --glass-border:rgba(255,255,255,.8);
-  --btn-secondary-bg:rgba(120,120,128,.12); --divider:rgba(0,0,0,.06);
+  --bg:#f5f5f7; --glass-bg:rgba(255,255,255,.7); --glass-border:rgba(255,255,255,.8);
+  --glass-shadow:0 8px 32px rgba(31,38,135,.08); --blur:blur(40px) saturate(180%);
+  --text:#1d1d1f; --muted:#6e6e73; --tertiary:#8e8e93;
+  --accent:#0071e3; --accent-btn:#0066cc; --accent-btn-hover:#0066cc; --accent-soft:rgba(0,113,227,.1);
+  --ok:#1e7e34; --ok-soft:rgba(30,126,52,.12); --ok-border:rgba(30,126,52,.24);
+  --danger:#c92a2a; --danger-soft:rgba(201,42,42,.1); --danger-border:rgba(201,42,42,.24);
+  --warn:#c2410c; --warn-soft:rgba(194,65,12,.12); --purple:#af52de; --ring:rgba(0,113,227,.12);
+  --line:rgba(0,0,0,.08); --line-strong:rgba(0,0,0,.1);
+  --input-bg:rgba(255,255,255,.9); --btn-2:rgba(120,120,128,.12);
+  --orb-1:rgba(0,113,227,.12); --orb-2:rgba(175,82,222,.1); --orb-3:rgba(52,199,89,.08);
 }
 [data-theme="dark"]{
-  --bg:#000000; --card:#1c1c1e; --line:rgba(255,255,255,.12); --text:#f5f5f7; --muted:#aeaeb2; --tertiary:#8e8e93;
-  --accent:#0a84ff; --ok:#30d158; --danger:#ff453a; --warn:#ff9f0a; --purple:#bf5af2;
-  --input:rgba(58,58,60,.8); --hover:rgba(255,255,255,.05); --shadow:0 8px 32px rgba(0,0,0,.35);
-  --ring:rgba(10,132,255,.25); --glass-bg:rgba(40,40,42,.7); --glass-border:rgba(255,255,255,.1);
-  --btn-secondary-bg:rgba(120,120,128,.2); --divider:rgba(255,255,255,.08);
+  --bg:#000000; --glass-bg:rgba(40,40,42,.7); --glass-border:rgba(255,255,255,.1);
+  --glass-shadow:0 8px 32px rgba(0,0,0,.35);
+  --text:#f5f5f7; --muted:#aeaeb2; --tertiary:#8e8e93;
+  --accent:#0a84ff; --accent-btn:#0066cc; --accent-btn-hover:#0066cc; --accent-soft:rgba(10,132,255,.14);
+  --ok:#30d158; --ok-soft:rgba(48,209,88,.14); --ok-border:rgba(48,209,88,.24);
+  --danger:#ff453a; --danger-soft:rgba(255,69,58,.14); --danger-border:rgba(255,69,58,.24);
+  --warn:#ff9f0a; --warn-soft:rgba(255,159,10,.14); --purple:#bf5af2; --ring:rgba(10,132,255,.25);
+  --line:rgba(255,255,255,.1); --line-strong:rgba(255,255,255,.14);
+  --input-bg:rgba(58,58,60,.8); --btn-2:rgba(120,120,128,.24);
+  --orb-1:rgba(10,132,255,.18); --orb-2:rgba(191,90,242,.14); --orb-3:rgba(48,209,88,.1);
 }
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);
-  font:14px/1.6 -apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
-  -webkit-font-smoothing:antialiased;position:relative;overflow-x:hidden;transition:background .3s ease,color .3s ease}
-body::before,body::after{content:'';position:fixed;border-radius:50%;filter:blur(100px);pointer-events:none;z-index:0}
-body::before{width:420px;height:420px;background:var(--accent);opacity:.10;top:-160px;right:-80px}
-body::after{width:360px;height:360px;background:var(--purple);opacity:.08;bottom:-140px;left:-80px}
+  font:14px/1.55 -apple-system,BlinkMacSystemFont,"SF Pro Display","SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+  -webkit-font-smoothing:antialiased;transition:background .5s ease,color .5s ease;overflow-x:hidden}
+.bg-orbs{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.orb{position:absolute;border-radius:50%;filter:blur(100px);animation:float 25s ease-in-out infinite}
+.orb-1{width:500px;height:500px;background:var(--orb-1);top:-200px;right:-100px}
+.orb-2{width:400px;height:400px;background:var(--orb-2);bottom:-150px;left:-100px;animation-delay:-8s}
+.orb-3{width:350px;height:350px;background:var(--orb-3);top:50%;left:40%;animation-delay:-16s}
+@keyframes float{
+  0%,100%{transform:translate(0,0) scale(1)}
+  33%{transform:translate(30px,-40px) scale(1.05)}
+  66%{transform:translate(-20px,30px) scale(.97)}
+}
 .hidden{display:none!important}
-.hint{font-size:12px;color:var(--muted);margin-top:10px}
+.hint{font-size:12px;color:var(--tertiary);margin-top:10px;line-height:1.6}
 
-input,select,textarea{width:100%;background:var(--input);color:var(--text);border:1px solid var(--line);
-  border-radius:12px;padding:12px 14px;font-size:14px;font-family:inherit;outline:none;
-  transition:border-color .2s,box-shadow .2s,background .2s}
+input,select,textarea{width:100%;background:var(--input-bg);color:var(--text);border:1px solid var(--line-strong);
+  border-radius:12px;padding:9px 12px;font-size:13.5px;font-family:inherit;outline:none;
+  transition:border-color .2s,box-shadow .2s,background .2s;-webkit-appearance:none}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--ring)}
 input::placeholder,textarea::placeholder{color:var(--tertiary)}
 
-button{font:inherit;cursor:pointer;border:0;border-radius:12px;font-weight:500;font-size:14px;padding:12px 18px;
-  display:inline-flex;align-items:center;justify-content:center;gap:6px;letter-spacing:-.01em;
+button{font:inherit;cursor:pointer;border:1px solid transparent;border-radius:12px;font-weight:550;font-size:13px;padding:9px 15px;
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
   transition:all .2s cubic-bezier(.4,0,.2,1)}
 button:hover{transform:translateY(-1px)}
 button:active{transform:translateY(0);opacity:.9}
-button:disabled{opacity:.55;cursor:not-allowed;transform:none}
-button.primary{background:#0066cc;color:#fff}
-button.ghost{background:var(--btn-secondary-bg);color:var(--muted)}
-button.ghost:hover{background:var(--hover);color:var(--text)}
-button.danger{background:rgba(255,59,48,.12);color:var(--danger)}
-button.danger:hover{background:rgba(255,59,48,.18)}
-button.sm{padding:8px 14px;font-size:12px;border-radius:10px;height:36px}
+button:disabled{opacity:.5;cursor:not-allowed;transform:none}
+button.primary{background:var(--accent-btn);color:#fff;box-shadow:0 4px 14px rgba(0,102,204,.22)}
+button.primary:hover{background:var(--accent-btn-hover)}
+button.ghost{background:var(--btn-2);border-color:transparent;color:var(--muted)}
+button.ghost:hover{background:var(--accent-soft);color:var(--text)}
+button.danger{background:var(--danger-soft);color:var(--danger)}
+button.sm{padding:6px 11px;font-size:12px;border-radius:10px}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 svg{flex-shrink:0}
-.theme-toggle svg{width:18px;height:18px;display:block}
-.pw-toggle svg{width:18px;height:18px;display:block}
+.theme-toggle svg{width:16px;height:16px;display:block}
+.pw-toggle svg{width:16px;height:16px;display:block}
 
-.glass-card{background:var(--glass-bg);backdrop-filter:blur(40px) saturate(180%);-webkit-backdrop-filter:blur(40px) saturate(180%);
-  border:1px solid var(--glass-border);border-radius:20px;box-shadow:var(--shadow)}
+.glass-card{background:var(--glass-bg);border:1px solid var(--glass-border);border-radius:20px;
+  box-shadow:var(--glass-shadow);backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur)}
 
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{transition:none!important;animation:none!important}
 }
-@media (prefers-reduced-transparency: reduce){
-  .glass-card,#toast,.theme-toggle{background:var(--card);backdrop-filter:none;-webkit-backdrop-filter:none}
-}
 
-.msg{margin-top:16px;padding:12px 14px;border-radius:12px;font-size:13px;display:none;white-space:pre-wrap}
-.msg.err{display:block;background:rgba(255,59,48,.08);border:1px solid rgba(255,59,48,.28);color:var(--danger)}
-.msg.ok{display:block;background:rgba(52,199,89,.08);border:1px solid rgba(52,199,89,.28);color:var(--ok)}
+.msg{margin-top:16px;padding:11px 13px;border-radius:12px;font-size:13px;display:none;white-space:pre-wrap;line-height:1.6}
+.msg.err{display:block;background:var(--danger-soft);border:1px solid var(--danger-border);color:var(--danger)}
+.msg.ok{display:block;background:var(--ok-soft);border:1px solid var(--ok-border);color:var(--ok)}
 
-.theme-toggle{position:fixed;right:20px;top:20px;width:38px;height:38px;border-radius:12px;z-index:20;
-  background:var(--glass-bg);border:1px solid var(--glass-border);backdrop-filter:blur(40px) saturate(180%);
-  -webkit-backdrop-filter:blur(40px) saturate(180%);color:var(--text);display:flex;align-items:center;justify-content:center}
+.theme-toggle{position:fixed;right:20px;top:20px;width:36px;height:36px;border-radius:12px;z-index:20;padding:0;
+  background:var(--glass-bg);border:1px solid var(--glass-border);box-shadow:var(--glass-shadow);
+  backdrop-filter:var(--blur);-webkit-backdrop-filter:var(--blur);
+  color:var(--muted);display:flex;align-items:center;justify-content:center}
+.theme-toggle:hover{color:var(--text);transform:translateY(-1px)}
 `
 
 const themeBootJS = `
@@ -88,32 +104,43 @@ const invitePageHTML = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230071e3'/%3E%3Cpath d='M9 7l8 5-8 5z' fill='white'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%230071e3'/%3E%3Cpath d='M8 7.5l8 4.5-8 4.5z' fill='white'/%3E%3C/svg%3E">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>邀请码注册 · 私人影音库</title>
 <style>` + sharedHeadCSS + `
-body{display:flex;align-items:center;justify-content:center;padding:24px;position:relative;z-index:1}
-.card{width:100%;max-width:460px;padding:30px}
+body{display:flex;align-items:center;justify-content:center;padding:24px}
+.card{width:100%;max-width:440px;padding:28px;position:relative;z-index:1}
 .card-head{display:flex;align-items:center;gap:12px;margin-bottom:6px}
-.card-icon{width:38px;height:38px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--purple));
+.card-icon{width:36px;height:36px;border-radius:12px;background:linear-gradient(135deg,var(--accent),var(--purple));
+  box-shadow:0 4px 14px rgba(0,113,227,.25);
   display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0}
-h1{font-size:21px;font-weight:600;letter-spacing:-.02em;margin:0}
-p.sub{margin:4px 0 22px;color:var(--muted);font-size:13px}
-label{display:block;font-size:12px;font-weight:500;color:var(--muted);margin:14px 0 6px}
+h1{font-size:20px;font-weight:680;letter-spacing:-.02em;margin:0}
+p.sub{margin:6px 0 20px;color:var(--muted);font-size:13px;line-height:1.6}
+label{display:block;font-size:12px;font-weight:550;color:var(--muted);margin:14px 0 6px}
 .field{position:relative}
-.field input{padding-right:44px}
-.pw-toggle{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:34px;height:34px;background:transparent;color:var(--muted);font-size:15px}
-.primary{width:100%;margin-top:20px;padding:13px 18px;font-weight:600}
-.link{margin-top:14px;background:transparent;color:var(--accent);font-weight:500;font-size:13px;min-height:34px}
-.kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--divider);font-size:13px}
+.field input{padding-right:42px}
+.pw-toggle{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:32px;height:32px;padding:0;background:transparent;border:0;color:var(--tertiary)}
+.pw-toggle:hover{color:var(--muted)}
+.primary{width:100%;margin-top:20px;padding:11px 18px;font-weight:600}
+.link{margin-top:12px;background:transparent;border:0;color:var(--accent);font-weight:550;font-size:13px;min-height:34px;box-shadow:none}
+.link:hover{background:var(--accent-soft)}
+.kv{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line);font-size:13px}
 .kv:last-of-type{border-bottom:0}
+.kv span{color:var(--muted)}
 .kv b{font-weight:600;word-break:break-all}
 .copy-row{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
-.copy-row button{padding:8px 12px;font-size:13px}
+.copy-row button{padding:7px 12px;font-size:12.5px}
+@media (max-width:520px){
+  body{padding:16px;align-items:flex-start;padding-top:64px}
+  .card{padding:20px}
+  input{font-size:16px}
+  .theme-toggle{right:16px;top:14px}
+}
 </style>
 <script>` + themeBootJS + `</script>
 </head>
 <body>
+<div class="bg-orbs" aria-hidden="true"><div class="orb orb-1"></div><div class="orb orb-2"></div><div class="orb orb-3"></div></div>
 <button class="theme-toggle" id="themeToggle" title="切换主题" aria-label="切换浅色 / 深色主题" onclick="toggleTheme()"></button>
 <div class="card glass-card">
   <div class="card-head">
