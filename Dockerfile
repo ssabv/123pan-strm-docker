@@ -24,13 +24,8 @@ WORKDIR /app
 COPY --from=builder /out/123pan-strm /app/123pan-strm
 COPY entrypoint.sh /entrypoint.sh
 
-# 主程序以非 root（uid/gid 10001）运行（L3）；容器以 root 启动，
-# entrypoint 先把旧版 root 属主的 /data /strm 修正为 app 属主，
-# 再用 su-exec 降权，避免升级后写不了已有数据卷
-RUN apk add --no-cache su-exec \
-    && addgroup -S -g 10001 app && adduser -S -u 10001 -G app app \
-    && mkdir -p /data /strm && chown -R app:app /data /strm /app \
-    && chmod +x /entrypoint.sh
+# 主程序以 root 运行，避免绑定挂载目录属主/权限导致写不了数据卷
+RUN mkdir -p /data /strm && chmod +x /entrypoint.sh
 
 EXPOSE 8000
 

@@ -30,7 +30,7 @@
 
 - **L1 已修复**：邀请码/邀请 ID/reservation token 的 `crypto/rand` 失败直接报错，不再退化为时间种子。
 - **L2 已修复（保留领域错误）**：接口对外错误统一模糊化（请求格式错误/保存失败/直链解析失败等），细节只记服务端日志。保留用户可理解的领域提示（邀请码无效/到期/已使用、用户名格式等）；任务结果里的路径类错误只对已鉴权的管理员可见。
-- **L3 已修复（Emby 镜像除外）**：Dockerfile 改非 root 运行（uid/gid 10001，构建镜像固定 `golang:1.25.6-alpine`）；compose 主镜像改为本地构建固定 tag `123pan-strm-ttd:fixed-1`，不再用 `latest`。`deploy/docker-compose.example.yml` 里的 Emby 镜像仍为 `latest`——上游可用 tag 未核实，不敢臆造固定版本，部署时请自行固定。**升级注意**：已有 root 属主的数据卷需先 `chown -R 10001:10001` 数据/STRM 目录，否则非 root 进程写不进去。
+- **L3 已修复（Emby 镜像除外）**：Dockerfile 曾改非 root 运行（uid/gid 10001），后因绑定挂载权限问题改回 root 运行（构建镜像固定 `golang:1.25.6-alpine`）；compose 主镜像改为本地构建固定 tag `123pan-strm-ttd:fixed-1`，不再用 `latest`。`deploy/docker-compose.example.yml` 里的 Emby 镜像仍为 `latest`——上游可用 tag 未核实，不敢臆造固定版本，部署时请自行固定。**升级注意**：改回 root 后数据目录无需改属主/权限。
 - **L4 已修复**：`settings.yaml` 顶部与相关字段加注释，强调占位密码/API Key 必须修改、不要把真实密钥进仓库、密码文件权限 0600。
 
 ## 残留/注意事项
