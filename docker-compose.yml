@@ -1,6 +1,6 @@
 services:
   123pan-strm:
-    image: ssabc/123pan-strm-docker:beta   # beta 分支镜像；也可去掉 image 只用下面的 build 本地构建
+    image: ssabc/123pan-strm-docker:latest
     build: .
     container_name: 123pan-strm
     restart: unless-stopped
