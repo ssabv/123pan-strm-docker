@@ -88,40 +88,26 @@ docker run -d \
 
 ### 方式二：docker compose
 
-先在 Emby 后台生成 API Key，并将下例中的 `EMBY_API_KEY` 占位值替换为真实密钥；不要将真实密钥提交到仓库。
+本示例只部署本项目，Emby 用你已有的。先在 Emby 后台生成 API Key，并将下例中的 `EMBY_API_KEY` 占位值替换为真实密钥；不要将真实密钥提交到仓库。`EMBY_ADDR` 填已有 Emby 的地址（同机填 NAS 局域网 IP，不要填 `127.0.0.1`）。
 
 ```yaml
 services:
-  emby:
-    image: lovechen/embyserver:latest
-    container_name: emby
-    restart: unless-stopped
-    ports:
-      - "8096:8096"   # 仅供局域网调试；正式使用请勿公开此端口
-    volumes:
-      - ./emby/config:/config
-      - ./strm:/media/strm
-    environment:
-      - TZ=Asia/Shanghai
-
   123pan-strm:
     image: ssabc/123pan-strm-docker:latest
     container_name: 123pan-strm
     restart: unless-stopped
-    depends_on:
-      - emby
     ports:
       - "8000:8000"   # 管理页 / STRM 生成
-      - "8097:8097"   # Emby 反代（客户端连这个，不要直连 8096）
+      - "8097:8097"   # Emby 反代（客户端连这个，不要直连 Emby 8096）
     environment:
       - TZ=Asia/Shanghai
       - SERVER_BASE=http://你的NAS_IP:8000
       - PROXY_ENABLE=true
       - PROXY_PORT=8097
-      - EMBY_ADDR=http://emby:8096
+      - EMBY_ADDR=http://你的已有Emby_IP:8096
       - EMBY_API_KEY=请替换为Emby后台生成的API_KEY
       - PROXY_PUBLIC_BASE=http://你的NAS_IP:8097  # 客户端可访问的反代地址；HTTPS 入口请填写 https:// 域名
-      - STRM_PATH_MAP=/media/strm:/strm
+      - STRM_PATH_MAP=/media/strm:/strm  # 左边改成已有 Emby 里看到的 STRM 路径
     volumes:
       - ./data:/data
       - ./strm:/strm
@@ -131,7 +117,6 @@ services:
 docker compose up -d
 ```
 
-> 完整的 Emby + 本服务联合部署示例见 [deploy/docker-compose.example.yml](./deploy/docker-compose.example.yml)。
 
 ### 三步跑起来
 
