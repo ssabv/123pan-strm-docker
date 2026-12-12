@@ -88,7 +88,7 @@ docker run -d \
 
 ### 方式二：docker compose
 
-本示例只部署本项目，Emby 用你已有的。先在 Emby 后台生成 API Key，并将下例中的 `EMBY_API_KEY` 占位值替换为真实密钥；不要将真实密钥提交到仓库。`EMBY_ADDR` 填已有 Emby 的地址（同机填 NAS 局域网 IP，不要填 `127.0.0.1`）。
+本示例只部署本项目，Emby 用你已有的。服务地址、Emby 地址/API Key、反代开关等都能在管理页后台配置，compose 里不用写环境变量，只保留端口和目录挂载。
 
 ```yaml
 services:
@@ -99,15 +99,6 @@ services:
     ports:
       - "8000:8000"   # 管理页 / STRM 生成
       - "8097:8097"   # Emby 反代（客户端连这个，不要直连 Emby 8096）
-    environment:
-      - TZ=Asia/Shanghai
-      - SERVER_BASE=http://你的NAS_IP:8000
-      - PROXY_ENABLE=true
-      - PROXY_PORT=8097
-      - EMBY_ADDR=http://你的已有Emby_IP:8096
-      - EMBY_API_KEY=请替换为Emby后台生成的API_KEY
-      - PROXY_PUBLIC_BASE=http://你的NAS_IP:8097  # 客户端可访问的反代地址；HTTPS 入口请填写 https:// 域名
-      - STRM_PATH_MAP=/media/strm:/strm  # 左边改成已有 Emby 里看到的 STRM 路径
     volumes:
       - ./data:/data
       - ./strm:/strm
@@ -148,23 +139,23 @@ docker compose up -d
 
 ## 配置项
 
-| 配置 | 说明 |
-|---|---|
-| `SERVER_BASE` | 写入 STRM 的服务地址，如 `http://192.168.1.10:8000` |
-| `/data` | 持久化目录：账号配置、JSON 库、token 缓存 |
-| `/strm` | STRM 输出目录，映射到媒体库路径 |
-| `TRUSTED_PROXIES` | 可信反代的 IP/CIDR（逗号分隔）；仅控制是否信任其转发的 `X-Forwarded-Proto` |
-| `CORS_ALLOWED_ORIGINS` | 允许跨域的完整 Origin（逗号分隔），默认仅同源；跨站写请求直接拒绝 |
-| `PLAY_EXTRA_HOSTS` | 旧 `server_base` 生成的本项目 STRM 主机（`host` 或 `host:port`，无端口按管理端口）。主机对不上的 `/play` STRM 按外部 STRM 处理 |
-| `PROXY_ENABLE` / `PROXY_PORT` | 是否开启 Emby 反代及其端口（默认 `false` / `8097`） |
-| `EMBY_ADDR` / `EMBY_API_KEY` | 上游 Emby 地址与 API Key（Emby 后台 → 高级 → API 密钥） |
-| `PROXY_PUBLIC_BASE` | 客户端访问反代用的公网地址，留空按请求 Host 推断 |
-| `STRM_PATH_MAP` | Emby 里看到的路径前缀 : 容器内实际路径，多组逗号分隔 |
-| `PROXY_BLOCK_UA` | 屏蔽的客户端 UA 关键字（逗号分隔，不区分大小写） |
-| `PROXY_FALLBACK_GLOBAL` | 未绑定邀请码的用户（如管理员）是否回退项目账号，默认开；到期/撤销永不回退 |
-| `PROXY_PREFETCH_ENABLE` / `PROXY_PREFETCH_TTL_HOURS` | 预提取直链开关与缓存时长（默认 `true` / `2` 小时） |
-| `CACHE_FOLDER_ID` | 缓存目录 FileId；`0` 表示播放时自动在根目录建缓存夹并 24h 清理 |
-| `SPLIT_FOLDER` | 旧版 `settings.yaml` 兼容字段；当前版本的 STRM 目录按 JSON 内路径生成，不会按条目数量自动拆分 |
+| 配置 | 必填 / 后台可配置 | 说明 |
+|---|---|---|
+| `SERVER_BASE` | 后台可配置（生成 STRM 前必填） | 写入 STRM 的服务地址，如 `http://192.168.1.10:8000` |
+| `/data` | 必填（compose 挂载） | 持久化目录：账号配置、JSON 库、token 缓存 |
+| `/strm` | 必填（compose 挂载） | STRM 输出目录，映射到媒体库路径 |
+| `TRUSTED_PROXIES` | 可选，仅环境变量 | 可信反代的 IP/CIDR（逗号分隔）；仅控制是否信任其转发的 `X-Forwarded-Proto` |
+| `CORS_ALLOWED_ORIGINS` | 可选，仅环境变量 | 允许跨域的完整 Origin（逗号分隔），默认仅同源；跨站写请求直接拒绝 |
+| `PLAY_EXTRA_HOSTS` | 可选，仅环境变量 | 旧 `server_base` 生成的本项目 STRM 主机（`host` 或 `host:port`，无端口按管理端口）。主机对不上的 `/play` STRM 按外部 STRM 处理 |
+| `PROXY_ENABLE` / `PROXY_PORT` | 后台可配置 | 是否开启 Emby 反代及其端口（默认 `false` / `8097`） |
+| `EMBY_ADDR` / `EMBY_API_KEY` | 后台可配置（开反代时必填） | 上游 Emby 地址与 API Key（Emby 后台 → 高级 → API 密钥） |
+| `PROXY_PUBLIC_BASE` | 后台可配置 | 客户端访问反代用的公网地址，留空按请求 Host 推断 |
+| `STRM_PATH_MAP` | 后台可配置 | Emby 里看到的路径前缀 : 容器内实际路径，多组逗号分隔 |
+| `PROXY_BLOCK_UA` | 后台可配置 | 屏蔽的客户端 UA 关键字（逗号分隔，不区分大小写） |
+| `PROXY_FALLBACK_GLOBAL` | 后台可配置 | 未绑定邀请码的用户（如管理员）是否回退项目账号，默认开；到期/撤销永不回退 |
+| `PROXY_PREFETCH_ENABLE` / `PROXY_PREFETCH_TTL_HOURS` | 后台可配置 | 预提取直链开关与缓存时长（默认 `true` / `2` 小时） |
+| `CACHE_FOLDER_ID` | 后台可配置（写环境变量无效） | 缓存目录 FileId；`0` 表示播放时自动在根目录建缓存夹并 24h 清理 |
+| `SPLIT_FOLDER` | 不用填（旧版兼容字段） | 旧版 `settings.yaml` 兼容字段；当前版本的 STRM 目录按 JSON 内路径生成，不会按条目数量自动拆分 |
 
 STRM 播放链接说明：
 
