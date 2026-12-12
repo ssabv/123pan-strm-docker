@@ -2,7 +2,6 @@ package app
 
 import (
 	"bytes"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -39,8 +38,8 @@ func TestAdminNoAuthRequired(t *testing.T) {
 	}
 }
 
-func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
-	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
+// 管理员直接建用户 + 存量邀请记录兼容（公开注册页与生成邀请码接口均已删除）
+func TestAdminCreateAndLegacyInviteRecords(t *testing.T) {
 	app := newTestAppForHTTP(t)
 	h := app.handler()
 
@@ -62,16 +61,8 @@ func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 	if !strings.HasPrefix(code, "EMBY-") {
 		t.Fatalf("邀请码格式异常: %s", code)
 	}
-
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodPost, "/api/invite/verify", bytes.NewBufferString(`{"code":"`+code+`"}`))
-	h.ServeHTTP(rec, req)
-	var v struct {
-		OK bool `json:"ok"`
-	}
-	json.Unmarshal(rec.Body.Bytes(), &v)
-	if !v.OK {
-		t.Fatalf("存量邀请码应校验通过: %s", rec.Body.String())
+	if _, err := app.invites.Verify(code); err != nil {
+		t.Fatalf("存量邀请码应校验通过: %v", err)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/admin/invites", nil)
@@ -85,21 +76,20 @@ func TestCreateAndVerifyInviteOverHTTP(t *testing.T) {
 	}
 }
 
-func TestInvitePageAndBadCode(t *testing.T) {
-	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
+// 注册页已删除：/invite 与 /api/invite/* 全部 404（含旧公开注册入口）
+func TestRegisterPageRemoved(t *testing.T) {
 	app := newTestAppForHTTP(t)
 	h := app.handler()
-
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/invite", nil))
-	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "邀请码注册") {
-		t.Fatalf("注册页异常: %d", rec.Code)
-	}
-
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/invite/verify", bytes.NewBufferString(`{"code":"EMBY-AAAA-BBBB-CCCC-DDDD"}`)))
-	if !strings.Contains(rec.Body.String(), "邀请码无效") {
-		t.Fatalf("无效码提示异常: %s", rec.Body.String())
+	for _, c := range []struct{ method, path string }{
+		{http.MethodGet, "/invite"},
+		{http.MethodPost, "/api/invite/verify"},
+		{http.MethodPost, "/api/invite/claim"},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(c.method, c.path, bytes.NewBufferString(`{"code":"EMBY-AAAA-BBBB-CCCC-DDDD"}`)))
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s %s 应 404，实际 %d", c.method, c.path, rec.Code)
+		}
 	}
 }
 
@@ -150,35 +140,5 @@ func TestIndexServesSPA(t *testing.T) {
 	}
 	if strings.Contains(strings.ToLower(body), "<iframe") {
 		t.Fatal("SPA 不应使用 iframe 套旧页面")
-	}
-}
-
-func TestClaimRejectsBadInput(t *testing.T) {
-	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
-	app := newTestAppForHTTP(t)
-	h := app.handler()
-
-	// 存量邀请记录（生成接口已删，直接造一条旧记录；先触发初始化）
-	if err := app.initCommunity(); err != nil {
-		t.Fatalf("初始化失败: %v", err)
-	}
-	codes, err := app.invites.CreateInvites(1, 0, "")
-	if err != nil {
-		t.Fatalf("造存量邀请记录失败: %v", err)
-	}
-	code, _ := codes[0]["code"].(string)
-
-	cases := []struct{ body, want string }{
-		{`{"code":"` + code + `","emby_username":"a","emby_password":"123456","pan_username":"u","pan_password":"p"}`, "2~32 位"},
-		{`{"code":"` + code + `","emby_username":"alice","emby_password":"123","pan_username":"u","pan_password":"p"}`, "至少 6 位"},
-		{`{"code":"` + code + `","emby_username":"alice","emby_password":"123456","pan_username":"","pan_password":""}`, "123 网盘账号"},
-	}
-	for _, c := range cases {
-		req := httptest.NewRequest(http.MethodPost, "/api/invite/claim", bytes.NewBufferString(c.body))
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if !strings.Contains(rec.Body.String(), c.want) {
-			t.Fatalf("期望包含 %q，实际 %s", c.want, rec.Body.String())
-		}
 	}
 }

@@ -24,11 +24,6 @@ type App struct {
 	cronEntries   map[string]cron.EntryID
 	archiveSTRMMu sync.Mutex
 
-	// 限流器（按 App 实例隔离，避免全局状态串扰，H5）
-	limitersOnce  sync.Once
-	claimLimiter  *attemptLimiter
-	verifyLimiter *attemptLimiter
-
 	// 邀请码 / 多用户相关（首次访问时懒加载）
 	invites  *InviteStore
 	cloud    *CloudManager

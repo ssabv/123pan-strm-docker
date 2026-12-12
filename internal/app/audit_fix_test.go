@@ -172,27 +172,9 @@ func TestStrmWriteFailureNotCounted(t *testing.T) {
 	}
 }
 
-// 内存 map 清理：限流 hits 与直链 links 的过期条目应被清掉。
-func TestAttemptLimiterAndCloudLinksCleanup(t *testing.T) {
-	l := newAttemptLimiter(10, time.Minute)
+// 直链 links 的过期条目应被清掉。
+func TestCloudLinksCleanup(t *testing.T) {
 	old := time.Now().Add(-time.Hour)
-	for i := 0; i < 2000; i++ {
-		l.hits[strconv.Itoa(i)] = []time.Time{old}
-	}
-	if !l.Allow("new-ip") {
-		t.Fatal("新 IP 应放行")
-	}
-	if len(l.hits) > 2 {
-		t.Fatalf("过期 hits 未清理，剩余 %d", len(l.hits))
-	}
-	l.hits["stale"] = []time.Time{old}
-	if l.Blocked("stale") {
-		t.Fatal("过期记录不应拦截")
-	}
-	if _, ok := l.hits["stale"]; ok {
-		t.Fatal("Blocked 应清掉过期 key")
-	}
-
 	m := &CloudManager{links: map[string]cachedLink{}}
 	for i := 0; i < 100; i++ {
 		m.links["inv|etag"+strconv.Itoa(i)+"|1"] = cachedLink{url: "https://cdn.example/x", expiresAt: old}

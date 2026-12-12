@@ -47,6 +47,7 @@ var settingsYAMLOrder = []string{
 	"123PAN_USERNAME",
 	"123PAN_PASSWORD",
 	"CACHE_FOLDER_ID",
+	// 保留旧版 YAML 字段顺序；当前 STRM 生成逻辑不读取此选项。
 	"SPLIT_FOLDER",
 }
 

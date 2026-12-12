@@ -97,10 +97,7 @@ func (a *App) handler() http.Handler {
 	// 播放
 	mux.HandleFunc("/play/", a.handlePlay)
 
-	// 邀请码注册门户 / 管理端
-	mux.HandleFunc("/invite", a.handleInvitePage)
-	mux.HandleFunc("/api/invite/verify", a.handleInviteVerify)
-	mux.HandleFunc("/api/invite/claim", a.handleInviteClaim)
+	// 管理端（不开放公网，不做鉴权）
 	mux.HandleFunc("/admin", a.handleAdminPage)
 	mux.HandleFunc("/api/admin/stats", a.handleAdminStats)
 	mux.HandleFunc("/api/admin/invites", a.handleAdminInvites)
@@ -126,8 +123,7 @@ func (a *App) securityHeaders(next http.Handler) http.Handler {
 			case strings.HasPrefix(r.URL.Path, "/api/restore/"),
 				strings.HasPrefix(r.URL.Path, "/api/libraries"):
 				limit = 64 << 20
-			case strings.HasPrefix(r.URL.Path, "/api/invite/"),
-				strings.HasPrefix(r.URL.Path, "/api/admin/"),
+			case strings.HasPrefix(r.URL.Path, "/api/admin/"),
 				r.URL.Path == "/api/config", r.URL.Path == "/api/mode":
 				limit = 64 << 10
 			}
@@ -889,12 +885,7 @@ func RunServer() {
 		addr = host + ":" + cfg.DefaultPort
 	}
 	fmt.Printf("STRM API: http://127.0.0.1:%s/\n", cfg.DefaultPort)
-	if publicInviteRegister() {
-		fmt.Printf("邀请码注册: http://127.0.0.1:%s/invite\n", cfg.DefaultPort)
-	} else {
-		fmt.Printf("公开注册已关闭，用户由管理员在管理页创建\n")
-	}
-	fmt.Printf("邀请码管理: http://127.0.0.1:%s/#/invites（旧 /admin 自动跳转）\n", cfg.DefaultPort)
+	fmt.Printf("用户管理: http://127.0.0.1:%s/#/invites（旧 /admin 自动跳转）\n", cfg.DefaultPort)
 	fmt.Printf("定时归档: http://127.0.0.1:%s/#/archive（旧 /archive 自动跳转）\n", cfg.DefaultPort)
 	srv := &http.Server{
 		Addr:              addr,

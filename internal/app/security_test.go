@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -181,33 +180,22 @@ func TestCORSAndCSRF(t *testing.T) {
 	}
 }
 
-// H5: 未配置可信反代时 XFF 不能绕过限流；verify 有限流
-func TestXFFCannotBypassRateLimit(t *testing.T) {
-	t.Setenv("INVITE_PUBLIC_REGISTER", "true")
+// H5: TRUSTED_PROXIES 仅控制是否信任 X-Forwarded-Proto。
+func TestTrustedProxyForwardedProto(t *testing.T) {
 	t.Setenv("TRUSTED_PROXIES", "")
-	app := newTestAppForHTTP(t)
-	h := app.handler()
-	var last int
-	for i := 0; i < 25; i++ {
-		req := httptest.NewRequest(http.MethodPost, "/api/invite/verify",
-			bytes.NewBufferString(`{"code":"EMBY-AAAA-BBBB-CCCC-DDDD"}`))
-		req.RemoteAddr = "203.0.113.9:1234"
-		// 每请求换一个伪造 XFF，试图绕过
-		req.Header.Set("X-Forwarded-For", "198.51.100."+strconv.Itoa(i))
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		last = rec.Code
-	}
-	if last != http.StatusTooManyRequests {
-		t.Fatalf("换 XFF 仍应被限流 429，实际 %d", last)
-	}
-	// 配置可信反代后才认 XFF
-	t.Setenv("TRUSTED_PROXIES", "203.0.113.9")
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	req.RemoteAddr = "203.0.113.9:1234"
-	req.Header.Set("X-Forwarded-For", "198.51.100.7")
-	if got := clientIP(req); got != "198.51.100.7" {
-		t.Fatalf("可信反代后应认 XFF，实际 %s", got)
+	req.Header.Set("X-Forwarded-Proto", "https")
+	if got := forwardedProto(req); got != "http" {
+		t.Fatalf("未配置可信反代时应忽略 X-Forwarded-Proto，实际 %s", got)
+	}
+
+	t.Setenv("TRUSTED_PROXIES", "203.0.113.0/24")
+	if got := forwardedProto(req); got != "https" {
+		t.Fatalf("可信反代后应认 X-Forwarded-Proto，实际 %s", got)
+	}
+	if got := forwardedProto(httptest.NewRequest(http.MethodGet, "https://example.com/", nil)); got != "https" {
+		t.Fatalf("TLS 请求应报告 https，实际 %s", got)
 	}
 }
 

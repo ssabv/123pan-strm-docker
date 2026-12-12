@@ -19,7 +19,7 @@ services:
     depends_on:
       - emby
     ports:
-      - "8000:8000"          # 管理页 / STRM 生成 / 注册页
+      - "8000:8000"          # 管理页 / STRM 生成
       - "8097:8097"          # 客户端填这个地址，代替 8096
     environment:
       - TZ=Asia/Shanghai
@@ -31,11 +31,10 @@ services:
       - PROXY_ENABLE=true
       - PROXY_PORT=8097
       - EMBY_ADDR=http://emby:8096
-      # - EMBY_API_KEY=请填写Emby后台生成的API_KEY   # 示例：填好真实值后去掉行首 # 才生效
+      - EMBY_API_KEY=请替换为Emby后台生成的API_KEY
       - PROXY_PUBLIC_BASE=http://192.168.31.189:8097
       - STRM_PATH_MAP=/media/strm:/strm
       - PROXY_FALLBACK_GLOBAL=true    # 默认开：管理员等未绑定用户走项目账号；到期/撤销永不回退
-      - PROXY_LINK_TTL_HOURS=12
       - PROXY_BLOCK_UA=
       # 管理页不做鉴权，不要把管理端口开放到公网
     volumes:

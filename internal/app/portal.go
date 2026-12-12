@@ -8,8 +8,6 @@ import (
 	"os"
 	"regexp"
 	"strings"
-	"sync"
-	"time"
 )
 
 // 社区版运行时：邀请码存储、按用户网盘解析、Emby 开户客户端
@@ -50,94 +48,7 @@ func (a *App) communityAvailable() bool {
 	return a != nil && a.invites != nil
 }
 
-// ---------- 简单限流：按 IP 限制邀请码兑换尝试 ----------
-
-type attemptLimiter struct {
-	mu        sync.Mutex
-	hits      map[string][]time.Time
-	max       int
-	win       time.Duration
-	lastSweep time.Time
-}
-
-func newAttemptLimiter(max int, win time.Duration) *attemptLimiter {
-	return &attemptLimiter{hits: map[string][]time.Time{}, max: max, win: win}
-}
-
-// sweepLocked 清掉全部过期 key，避免不同 IP 的记录在进程生命周期内只增不减。
-// 调用方须持有 l.mu；大 map 时最多每分钟扫一次，避免每次请求 O(n)。
-func (l *attemptLimiter) sweepLocked(now time.Time) {
-	if len(l.hits) <= 1024 || now.Sub(l.lastSweep) < time.Minute {
-		return
-	}
-	l.lastSweep = now
-	for key, list := range l.hits {
-		kept := list[:0]
-		for _, t := range list {
-			if now.Sub(t) < l.win {
-				kept = append(kept, t)
-			}
-		}
-		if len(kept) == 0 {
-			delete(l.hits, key)
-		} else {
-			l.hits[key] = kept
-		}
-	}
-}
-
-func (l *attemptLimiter) Allow(key string) bool {
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.sweepLocked(now)
-	list := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if now.Sub(t) < l.win {
-			list = append(list, t)
-		}
-	}
-	if len(list) >= l.max {
-		l.hits[key] = list
-		return false
-	}
-	l.hits[key] = append(list, now)
-	return true
-}
-
-// Blocked 只查不记；Record 只记一次尝试
-func (l *attemptLimiter) Blocked(key string) bool {
-	now := time.Now()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.sweepLocked(now)
-	list := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if now.Sub(t) < l.win {
-			list = append(list, t)
-		}
-	}
-	if len(list) == 0 {
-		delete(l.hits, key)
-	} else {
-		l.hits[key] = list
-	}
-	return len(list) >= l.max
-}
-
-func (l *attemptLimiter) Record(key string) { l.Allow(key) }
-
-// limiters 按 App 实例懒初始化：claim 10/10min、verify 20/10min（H5）
-func (a *App) limiters() (claim, verify *attemptLimiter) {
-	a.limitersOnce.Do(func() {
-		a.claimLimiter = newAttemptLimiter(10, 10*time.Minute)
-		a.verifyLimiter = newAttemptLimiter(20, 10*time.Minute)
-	})
-	return a.claimLimiter, a.verifyLimiter
-}
-
-// trustedProxy 仅当直连对端在 TRUSTED_PROXIES（逗号分隔 IP/CIDR）内才信任转发头（H5）。
-// 未配置时默认不信任任何 X-Forwarded-For，限流键取真实对端地址。
+// TRUSTED_PROXIES 仅控制是否信任 X-Forwarded-Proto。
 func trustedProxy(r *http.Request) bool {
 	raw := strings.TrimSpace(os.Getenv("TRUSTED_PROXIES"))
 	if raw == "" {
@@ -167,21 +78,6 @@ func trustedProxy(r *http.Request) bool {
 	return false
 }
 
-func clientIP(r *http.Request) string {
-	if trustedProxy(r) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			if ip := strings.TrimSpace(strings.Split(xff, ",")[0]); net.ParseIP(ip) != nil {
-				return ip
-			}
-		}
-	}
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
-		return r.RemoteAddr
-	}
-	return host
-}
-
 // forwardedProto 仅可信反代后才认 X-Forwarded-Proto
 func forwardedProto(r *http.Request) string {
 	if r.TLS != nil {
@@ -193,189 +89,15 @@ func forwardedProto(r *http.Request) string {
 	return "http"
 }
 
-// publicInviteRegister 公开邀请注册默认关闭；设 INVITE_PUBLIC_REGISTER=true 才开放 /invite
-func publicInviteRegister() bool {
-	v := strings.ToLower(strings.TrimSpace(os.Getenv("INVITE_PUBLIC_REGISTER")))
-	return v == "true" || v == "1" || v == "yes"
-}
-
 var testPanCredential = TestCredential
 
 var embyNameRe = regexp.MustCompile(`^[A-Za-z0-9_\-\x{4e00}-\x{9fa5}]{2,32}$`)
-
-// ---------- 邀请码兑换 ----------
-
-func (a *App) handleInvitePage(w http.ResponseWriter, r *http.Request) {
-	if !publicInviteRegister() {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Write([]byte(invitePageHTML))
-}
-
-func (a *App) handleInviteVerify(w http.ResponseWriter, r *http.Request) {
-	if !publicInviteRegister() {
-		writeJSON(w, 403, map[string]any{"ok": false, "error": "公开注册已关闭，请联系管理员创建账号"})
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	if _, verify := a.limiters(); !verify.Allow(clientIP(r)) {
-		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请稍后再试"})
-		return
-	}
-	if !a.communityReady(w) {
-		return
-	}
-	var req struct {
-		Code string `json:"code"`
-	}
-	json.NewDecoder(r.Body).Decode(&req)
-	inv, err := a.invites.Verify(req.Code)
-	if err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	writeJSON(w, 200, map[string]any{
-		"ok":         true,
-		"expires_at": inv.ExpiresAt,
-		"permanent":  inv.ExpiresAt == 0,
-		"note":       inv.Note,
-	})
-}
-
-func (a *App) handleInviteClaim(w http.ResponseWriter, r *http.Request) {
-	if !publicInviteRegister() {
-		writeJSON(w, 403, map[string]any{"ok": false, "error": "公开注册已关闭，请联系管理员创建账号"})
-		return
-	}
-	if r.Method != http.MethodPost {
-		w.WriteHeader(http.StatusMethodNotAllowed)
-		return
-	}
-	if !a.communityReady(w) {
-		return
-	}
-	if claim, _ := a.limiters(); !claim.Allow(clientIP(r)) {
-		writeJSON(w, 429, map[string]any{"ok": false, "error": "尝试过于频繁，请 10 分钟后再试"})
-		return
-	}
-	var req struct {
-		Code         string `json:"code"`
-		EmbyUsername string `json:"emby_username"`
-		EmbyPassword string `json:"emby_password"`
-		PanUsername  string `json:"pan_username"`
-		PanPassword  string `json:"pan_password"`
-	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeJSON(w, 400, map[string]any{"ok": false, "error": "请求格式错误"})
-		return
-	}
-	req.EmbyUsername = strings.TrimSpace(req.EmbyUsername)
-	req.PanUsername = strings.TrimSpace(req.PanUsername)
-	if !embyNameRe.MatchString(req.EmbyUsername) {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "Emby 用户名只支持 2~32 位中英文、数字、下划线或短横线"})
-		return
-	}
-	if len(req.EmbyPassword) < 6 {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "Emby 密码至少 6 位"})
-		return
-	}
-	if req.PanUsername == "" || req.PanPassword == "" {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": "请填写你自己的 123 网盘账号和密码"})
-		return
-	}
-
-	// 1) 原子占用邀请码
-	inv, token, err := a.invites.Reserve(req.Code)
-	if err != nil {
-		writeJSON(w, 200, map[string]any{"ok": false, "error": err.Error()})
-		return
-	}
-	rollback := func(msg string) {
-		a.invites.Release(inv.ID, token)
-		writeJSON(w, 200, map[string]any{"ok": false, "error": msg})
-	}
-
-	// 2) 先验证网盘账号，避免开了 Emby 号却绑不上盘
-	if err := testPanCredential(req.PanUsername, req.PanPassword); err != nil {
-		log.Printf("[邀请] 网盘校验失败 %s: %v", maskUser(req.PanUsername), err)
-		rollback("123 网盘账号或密码错误，或触发了风控，请稍后再试")
-		return
-	}
-
-	// 3) 在 Emby 上开户
-	user, err := a.emby.Load().CreateUser(req.EmbyUsername)
-	if err != nil {
-		log.Printf("[邀请] 创建 Emby 用户失败: %v", err)
-		rollback("创建 Emby 账号失败，请联系管理员")
-		return
-	}
-	cleanupUser := func() {
-		if err := a.emby.Load().DeleteUser(user.ID); err != nil {
-			log.Printf("[邀请] 回滚删除 Emby 用户 %s 失败: %v", user.ID, err)
-		}
-	}
-	if err := a.emby.Load().SetPassword(user.ID, req.EmbyPassword); err != nil {
-		cleanupUser()
-		log.Printf("[邀请] 设置 Emby 密码失败: %v", err)
-		rollback("设置 Emby 密码失败，请联系管理员")
-		return
-	}
-	if err := a.emby.Load().SetBasicPolicy(user.ID, 2); err != nil {
-		log.Printf("[邀请] 设置策略失败（继续）: %v", err)
-	}
-
-	// 4) 加密保存网盘凭据并完成绑定
-	secret, err := a.invites.Encrypt(req.PanPassword)
-	if err != nil {
-		cleanupUser()
-		log.Printf("[邀请] 凭据加密失败: %v", err)
-		rollback("凭据保存失败，请联系管理员")
-		return
-	}
-	if err := a.invites.Finalize(inv.ID, token, user.ID, req.EmbyUsername, req.PanUsername, secret, 0); err != nil {
-		log.Printf("[邀请] 完成绑定失败: %v", err)
-		cleanupUser()
-		rollback("注册未完成，请重新开始")
-		return
-	}
-
-	log.Printf("[邀请] 开户成功: emby=%s pan=%s", req.EmbyUsername, maskUser(req.PanUsername))
-	writeJSON(w, 200, map[string]any{
-		"ok":          true,
-		"emby_server": a.publicEmbyBase(r),
-		"username":    req.EmbyUsername,
-		"expires_at":  inv.ExpiresAt,
-		"permanent":   inv.ExpiresAt == 0,
-		"message":     "开户完成，请用刚设置的账号登录 Emby。播放会使用你自己绑定的 123 网盘账号。",
-	})
-}
 
 func maskUser(u string) string {
 	if len(u) <= 4 {
 		return "****"
 	}
 	return u[:2] + "****" + u[len(u)-2:]
-}
-
-func (a *App) publicEmbyBase(r *http.Request) string {
-	opt := a.cfg.ProxyOptions()
-	if opt.PublicBase != "" {
-		return opt.PublicBase
-	}
-	host := r.Host
-	if opt.Port != "" {
-		if h, _, err := net.SplitHostPort(host); err == nil {
-			host = h + ":" + opt.Port
-		} else {
-			host = host + ":" + opt.Port
-		}
-	}
-	return forwardedProto(r) + "://" + host
 }
 
 // ---------- 管理端（不开放公网，不做鉴权） ----------

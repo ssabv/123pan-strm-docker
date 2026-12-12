@@ -5,16 +5,16 @@
 
 ## Critical
 
-- **C1 已修复**：主管理接口统一鉴权。`/`、`/admin`、`/archive` 页面与 `/api/config`、`/api/libraries*`、`/api/generate`、`/api/sync/all`、`/api/dedup/*`、`/api/orphan/*`、`/api/pan/*`、`/api/task/*`、`/api/mode`、`/api/backup`、`/api/restore/upload`、`/api/archive/jobs*` 全部挂现有 `adminAuth`（Basic，用户名 `admin`，密码来自 `ADMIN_PASSWORD` 或 `data/admin_password.txt`）。管理页面使用根路径 SPA；旧 `/admin`、`/archive` 在鉴权后分别重定向到 `/#/invites`、`/#/archive`，SPA 同源 fetch 自动带凭据。`GET /api/config` 不再回明文密码，只回 `pan_password_set` 是否已设置；前端密码框留空保存表示不修改。`config.json` 落盘时也剥离 `pan_password`（旧密码先迁移到 `settings.yaml` 再剥离，不丢失）。邀请页 `/invite` 与 verify/claim 保持公开（设计如此，另有限流）。
+- **C1 已按后续决定调整**：主管理页面与 API 不做鉴权，只适合可信内网，管理端口不得暴露公网。管理页面使用根路径 SPA；旧 `/admin`、`/archive` 分别重定向到 `/#/invites`、`/#/archive`。`GET /api/config` 不回明文网盘密码，只回 `pan_password_set` 是否已设置；保存时留空表示不修改。`config.json` 落盘时剥离 `pan_password`（旧密码先迁移到 `settings.yaml` 再剥离，不丢失）。公开注册已移除：`/invite`、`/api/invite/verify`、`/api/invite/claim` 返回 404，`INVITE_PUBLIC_REGISTER` 不会重新开放这些入口；用户由管理员创建。
 - **C2 已按用户决定回退**：STRM 去掉签名，新生成为旧无签名格式、永不过期，`/play` 无签名直连可播（老用户不开反代也行）；已有带签名 STRM 忽略 `e/s` 参数继续兼容播放。带 `u` 的邀请用户链接与反代 uid 签名不变（邀请逻辑、到期拒绝、本地/外部仅管理员均不变）。UI「播放链接有效期」已移除，旧 `PLAY_LINK_TTL_HOURS`/`PROXY_LINK_TTL_HOURS` 配置忽略、不再生效。
 
 ## High
 
-- **H1 已修复**：`ActiveByEmbyUser` 区分「从未绑定」（`errInviteNotClaimed`）与「绑定过但已到期/撤销」（`errInviteNotActive`）；反代对后者直接 403，绝不回退项目账号。`PROXY_FALLBACK_GLOBAL` 默认改为关（代码默认值、`settings.yaml`、compose 示例均为 false），只有显式开启时从未绑定的用户（如管理员）才走项目账号。
+- **H1 已修复**：`ActiveByEmbyUser` 区分「从未绑定」（`errInviteNotClaimed`）与「绑定过但已到期/撤销」（`errInviteNotActive`）；反代对后者直接 403，绝不回退项目账号。当前 `PROXY_FALLBACK_GLOBAL` 默认开启，只有从未绑定的用户（如管理员）才走项目账号；到期/撤销用户绝不回退。
 - **H2 已修复**：归档 job ID 一律 `sanitizeJobID`（去分隔符与 `..` 点段），且校验最终路径就在 jobs 目录内；保存/删除/历史记录/历史查询都走同一净化，删除与保存的写失败会报错。
 - **H3 已修复**：去掉 CORS `*`。同源或 `CORS_ALLOWED_ORIGINS` 白名单才回 `Access-Control-Allow-Origin`（回显 Origin + credentials）；跨站写操作（POST/PUT/DELETE/PATCH）直接 403，含 Origin 校验与无 Origin 时 Referer/Sec-Fetch-Site 兜底；跨站读不回 ACAO 头。
 - **H4 已修复**：敏感文件统一 0600 + 临时文件 rename 原子写（`atomicWriteFile`）：`config.json`、`cache.json`、`settings.yaml`、库 JSON（含 etag）、归档任务/历史、邀请库、master key、用户 token、管理员密码、去重备份。已有 `settings.yaml`/`cache.json`/`config.json` 启动时也会收紧到 0600，数据目录新建为 0700。`WriteJSONFile`/`WriteYAMLFile`/`writeLibraryFile`/`SaveConfig` 等改为返回 error，接口层对保存失败返回 500 并记日志，不再吞掉。
-- **H5 已修复**：默认不信任 `X-Forwarded-For`，限流键取真实对端；仅当直连对端在 `TRUSTED_PROXIES`（IP/CIDR 逗号分隔）内才认 XFF（`X-Forwarded-Proto` 同理）。限流补齐：claim 10 次/10 分钟、verify 20 次/10 分钟、admin 带凭据失败 20 次/10 分钟后 429（无凭据首访不计数，避免把自己锁死；注意共享 NAT 出口会共享额度）。
+- **H5 已修复（可信代理解析）**：`TRUSTED_PROXIES`（IP/CIDR 逗号分隔）仅控制是否信任 `X-Forwarded-Proto`。公开注册路由已删除，旧 `attemptLimiter` 实现及过期清理测试已移除；当前请求路径不做按 IP 限流。
 
 ## Medium
 
@@ -41,7 +41,7 @@
 
 ## 测试
 
-新增 `internal/app/security_test.go` 回归测试，覆盖：管理接口未授权 401 清单、config 不回明文、`/play` 无签名/伪造拒绝与生成链接签名有效、job ID 穿越写/删、邀请到期/撤销不回退与默认关回退、CORS/CSRF 跨站写拒绝、XFF 换值绕不过限流与可信反代才认 XFF、admin 空密码 fail-closed 与失败限流、敏感文件 0600、mapPath 穿越、hint 末 4 位、上游 URL 白名单、SaveConfig 剥离密码。
+新增安全回归测试，覆盖：管理接口无鉴权访问、公开注册入口移除、config 不回明文、`/play` 无签名/伪造拒绝与生成链接兼容、job ID 穿越写/删、`PROXY_FALLBACK_GLOBAL` 默认开启且只对从未绑定用户回退（到期/撤销用户不回退）、CORS/CSRF 跨站写拒绝、`TRUSTED_PROXIES` 仅控制 `X-Forwarded-Proto` 信任、敏感文件 0600、mapPath 穿越、hint 末 4 位、上游 URL 白名单、SaveConfig 剥离密码。当前管理 API 不做鉴权，项目不做请求限流。用户创建测试覆盖无效输入及无效 123 网盘凭据均返回失败且不会创建 Emby 用户。
 
 `go test ./...`、`go test -race ./...`、`go vet ./...` 全部通过（Go 1.25.6）。
 
